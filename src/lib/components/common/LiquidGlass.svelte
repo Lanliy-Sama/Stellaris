@@ -1305,7 +1305,7 @@ html.liquid-glass .social-panel {
   -webkit-backdrop-filter: blur(26px) saturate(1.5);
   backdrop-filter: blur(26px) saturate(1.5);
   box-shadow:
-    inset 0 IDs 1px 0 rgb(255 255 255 / 0.24),
+    inset 0 1px 0 rgb(255 255 255 / 0.24),
     -12px 0 36px rgb(0 0 0 / 0.16);
 }
 html.liquid-glass .social-card {
@@ -1351,7 +1351,7 @@ html.liquid-glass .node-body {
   background: rgb(255 255 255 / 0.1);
   -webkit-backdrop-filter: blur(12px) saturate(1.35);
   backdrop-filter: blur(12px) saturate(1.35);
-  box-shadow: inset 0  Daylight 1px 0 rgb(255 255 255 / 0.26);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.26);
 }
 
 /* ---- settings pages ---- */
