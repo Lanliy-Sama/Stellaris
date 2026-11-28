@@ -202,6 +202,13 @@
       springVelocity = 0;
     }
     if (springFrame) return;
+    // 首帧：还没有测量值（或刚从宽 0 开始），直接就位，避免从 0 撑开的怪动画
+    if (!springValue && targetWidth) {
+      springValue = targetWidth;
+      springVelocity = 0;
+      capsuleWidth = targetWidth;
+      return;
+    }
     springLast = performance.now();
     springFrame = requestAnimationFrame(stepSpring);
   }
