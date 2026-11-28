@@ -1059,7 +1059,6 @@ html.liquid-glass .sheet-body .opt.selected:active {
     animation: none;
   }
 }
-  }
 
 /* ---- 成员卡：玻璃参数（小卡窄边带 + 较实的 tint 保证壁纸上可读） ----
  * list-user-card 单行 ~40px：edge 10px 才留得出中心区；all/mini ~90-140px。
@@ -1096,5 +1095,326 @@ html.liquid-glass .switch-row {
 html.liquid-glass .edge-label {
   background: color-mix(in srgb, var(--md-surface) 45%, transparent);
 }
-</style>
 
+/* ---- status bar: primary-container fill -> tinted glass strip ---- */
+html.liquid-glass .status-bar {
+  background: color-mix(in srgb, var(--md-primary-container) 52%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  backdrop-filter: blur(18px) saturate(1.5);
+  box-shadow: inset 0 -1px 0 rgb(255 255 255 / 0.16);
+}
+
+/* ---- sub page shell + app bar ---- */
+html.liquid-glass .sub-page {
+  background: transparent;
+}
+html.liquid-glass .sub-app-bar {
+  background: color-mix(in srgb, var(--md-surface) 56%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  backdrop-filter: blur(20px) saturate(1.5);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.18),
+    0 1px 0 color-mix(in srgb, var(--md-on-surface) 10%, transparent);
+}
+
+/* ---- user page / topology / fullscreen lyrics roots ---- */
+html.liquid-glass .user-page,
+html.liquid-glass .topology-view {
+  background: transparent;
+}
+html.liquid-glass .lyrics-page {
+  background: color-mix(in srgb, var(--md-surface) 52%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
+}
+
+/* ---- vinyl: shell instead of a solid disc ---- */
+html.liquid-glass .vinyl-cover {
+  background:
+    radial-gradient(circle at 50% 50%, rgb(0 0 0 / 0.16) 0 34%, transparent 35%),
+    conic-gradient(
+      from 210deg,
+      color-mix(in srgb, var(--md-surface-container-high) 72%, transparent),
+      color-mix(in srgb, var(--md-surface-container) 44%, transparent) 27%,
+      color-mix(in srgb, var(--md-surface-container-high) 66%, transparent) 58%,
+      color-mix(in srgb, var(--md-surface-container) 40%, transparent)
+    );
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.22),
+    0 0 0 2px rgb(255 255 255 / 0.08),
+    0 10px 34px rgb(0 0 0 / 0.22);
+}
+html.liquid-glass .vinyl-hole {
+  background: color-mix(in srgb, var(--md-surface) 74%, transparent);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+html.liquid-glass .quality-setting select {
+  background: rgb(255 255 255 / 0.1);
+  border-color: color-mix(in srgb, var(--md-on-surface) 20%, transparent);
+}
+
+/* ---- library track card ---- */
+html.liquid-glass .music-track-card {
+  background: rgb(255 255 255 / 0.09);
+}
+html.liquid-glass .platform-chip,
+html.liquid-glass .duration-chip {
+  background: rgb(255 255 255 / 0.14);
+  -webkit-backdrop-filter: blur(8px) saturate(1.3);
+  backdrop-filter: blur(8px) saturate(1.3);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3);
+}
+
+/* ---- quick network config: icon box + on-state ---- */
+html.liquid-glass .qnc .icon-box {
+  background: rgb(255 255 255 / 0.1);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16);
+}
+html.liquid-glass .qnc .icon-box.on {
+  background:
+    linear-gradient(
+      155deg,
+      color-mix(in srgb, var(--md-primary) 30%, rgb(255 255 255 / 0.42)),
+      color-mix(in srgb, var(--md-primary) 42%, rgb(255 255 255 / 0.12))
+    );
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--md-primary) 38%, transparent),
+    0 2px 10px color-mix(in srgb, var(--md-primary) 24%, transparent);
+}
+
+/* ---- canvas jump tiles ---- */
+html.liquid-glass .cj-item {
+  background: rgb(255 255 255 / 0.12);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.3),
+    inset 0 0 0 1px rgb(255 255 255 / 0.14),
+    0 2px 8px rgb(0 0 0 / 0.12);
+  -webkit-backdrop-filter: blur(12px) saturate(1.35);
+  backdrop-filter: blur(12px) saturate(1.35);
+}
+html.liquid-glass .cj-item.hover {
+  background: rgb(255 255 255 / 0.2);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.36),
+    inset 0 0 0 1px rgb(255 255 255 / 0.2),
+    0 4px 14px rgb(0 0 0 / 0.16);
+}
+html.liquid-glass .cj-search .md-text-field {
+  background: rgb(255 255 255 / 0.12);
+}
+
+/* ---- connect progress track + ip lock badge ---- */
+html.liquid-glass .progress-track {
+  background: rgb(255 255 255 / 0.14);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18);
+}
+html.liquid-glass .locked-badge {
+  background: color-mix(in srgb, var(--md-secondary-container) 46%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28);
+}
+
+/* ---- magicwall bottom sheet ---- */
+html.liquid-glass .mw-sheet {
+  background: color-mix(in srgb, var(--md-surface-container-low) 74%, transparent);
+  -webkit-backdrop-filter: blur(26px) saturate(1.6);
+  backdrop-filter: blur(26px) saturate(1.6);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.34),
+    0 12px 40px rgb(0 0 0 / 0.26);
+}
+
+/* ---- NAT result badge ---- */
+html.liquid-glass .badge {
+  background: color-mix(in srgb, var(--md-primary-container) 58%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.24);
+}
+
+/* ---- room tabs ---- */
+html.liquid-glass .room-tab {
+  background: rgb(255 255 255 / 0.08);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16);
+}
+html.liquid-glass .room-tab.active {
+  background:
+    linear-gradient(
+      155deg,
+      color-mix(in srgb, var(--md-primary) 22%, rgb(255 255 255 / 0.34)),
+      color-mix(in srgb, var(--md-primary) 32%, rgb(255 255 255 / 0.1))
+    );
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.38),
+    0 2px 10px color-mix(in srgb, var(--md-primary) 18%, transparent);
+}
+
+/* ---- room sheets: settings / reorder / share / lan ---- */
+html.liquid-glass .settings-dialog,
+html.liquid-glass .reorder-dialog,
+html.liquid-glass .share-dialog,
+html.liquid-glass .bottom-sheet,
+html.liquid-glass .reorder-sheet,
+html.liquid-glass .lan-sheet {
+  background: color-mix(in srgb, var(--md-surface) 80%, transparent);
+  -webkit-backdrop-filter: blur(28px) saturate(1.55);
+  backdrop-filter: blur(28px) saturate(1.55);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.34),
+    0 14px 44px rgb(0 0 0 / 0.26);
+}
+html.liquid-glass .item-tile,
+html.liquid-glass .game-card {
+  background: rgb(255 255 255 / 0.08);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  -webkit-backdrop-filter: blur(10px) saturate(1.3);
+  backdrop-filter: blur(10px) saturate(1.3);
+}
+
+/* ---- room settings option buttons (unselected) ---- */
+html.liquid-glass .sheet-body .opt {
+  background: rgb(255 255 255 / 0.08);
+  border-color: rgb(255 255 255 / 0.16);
+}
+html.liquid-glass .sheet-body .opt:hover {
+  background: rgb(255 255 255 / 0.14);
+}
+
+/* ---- share / paste dialogs ---- */
+html.liquid-glass .share-icon-box {
+  background: color-mix(in srgb, var(--md-primary-container) 46%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3);
+}
+html.liquid-glass .info-card,
+html.liquid-glass .share-expansion,
+html.liquid-glass .summary-box {
+  background: rgb(255 255 255 / 0.08);
+  -webkit-backdrop-filter: blur(10px) saturate(1.3);
+  backdrop-filter: blur(10px) saturate(1.3);
+}
+html.liquid-glass .share-expansion.open {
+  background: rgb(255 255 255 / 0.14);
+}
+html.liquid-glass .summary-bar {
+  background: color-mix(in srgb, var(--md-secondary-container) 34%, transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(1.35);
+  backdrop-filter: blur(12px) saturate(1.35);
+}
+
+/* ---- room social panel: chat + voice + watch + files + desktop ---- */
+html.liquid-glass .social-panel {
+  background: color-mix(in srgb, var(--md-surface) 70%, transparent);
+  -webkit-backdrop-filter: blur(26px) saturate(1.5);
+  backdrop-filter: blur(26px) saturate(1.5);
+  box-shadow:
+    inset 0 IDs 1px 0 rgb(255 255 255 / 0.24),
+    -12px 0 36px rgb(0 0 0 / 0.16);
+}
+html.liquid-glass .social-card {
+  background: rgb(255 255 255 / 0.08);
+  border-color: rgb(255 255 255 / 0.16);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2);
+}
+html.liquid-glass .social-input,
+html.liquid-glass .chat-compose textarea,
+html.liquid-glass .bitrate-number {
+  background: rgb(255 255 255 / 0.1);
+  border-color: rgb(255 255 255 / 0.18);
+}
+html.liquid-glass .message-bubble {
+  background: rgb(255 255 255 / 0.12);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.24);
+}
+html.liquid-glass .message.local .message-bubble {
+  background: color-mix(in srgb, var(--md-primary) 86%, transparent);
+}
+html.liquid-glass .social-tabs button,
+html.liquid-glass .site-tabs button,
+html.liquid-glass .frame-rate-options button {
+  background: rgb(255 255 255 / 0.08);
+}
+html.liquid-glass .social-tabs button.selected,
+html.liquid-glass .site-tabs button.selected {
+  background: color-mix(in srgb, var(--md-secondary-container) 46%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3);
+}
+html.liquid-glass .social-tabs button:not(.selected):hover,
+html.liquid-glass .site-tabs button:not(.selected):hover,
+html.liquid-glass .frame-rate-options button:not(.selected):hover {
+  background: rgb(255 255 255 / 0.14);
+}
+html.liquid-glass .frame-rate-options button.selected {
+  background: var(--md-primary);
+}
+
+/* ---- topology ---- */
+html.liquid-glass .legend,
+html.liquid-glass .node-body {
+  background: rgb(255 255 255 / 0.1);
+  -webkit-backdrop-filter: blur(12px) saturate(1.35);
+  backdrop-filter: blur(12px) saturate(1.35);
+  box-shadow: inset 0  Daylight 1px 0 rgb(255 255 255 / 0.26);
+}
+
+/* ---- settings pages ---- */
+html.liquid-glass .platform-tab.selected {
+  background: color-mix(in srgb, var(--md-secondary-container) 52%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28);
+}
+html.liquid-glass .search-input,
+html.liquid-glass .account-source select,
+html.liquid-glass .default-quality select,
+html.liquid-glass .lyrics-color-setting input {
+  background: rgb(255 255 255 / 0.1);
+  border-color: rgb(255 255 255 / 0.18);
+}
+html.liquid-glass .qr-loading {
+  background: rgb(255 255 255 / 0.08);
+}
+html.liquid-glass .history-avatar {
+  background: color-mix(in srgb, var(--md-primary-container) 52%, transparent);
+}
+html.liquid-glass .bg-preview {
+  background: rgb(255 255 255 / 0.08);
+}
+
+/* ---- dropdowns: selected row carries an inline fill, so the
+ * glass version needs !important to win ---- */
+html.liquid-glass .md-menu-item.selected {
+  background: color-mix(in srgb, var(--md-primary) 24%, transparent) !important;
+  color: var(--md-on-surface) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--md-primary) 30%, transparent);
+}
+
+/* ---- dark theme: white film reads as haze, drop it ---- */
+html.liquid-glass[data-theme-mode='dark'] .status-bar,
+html.liquid-glass[data-theme-mode='dark'] .sub-app-bar {
+  background: color-mix(in srgb, var(--md-surface) 62%, transparent);
+}
+html.liquid-glass[data-theme-mode='dark'] .music-track-card,
+html.liquid-glass[data-theme-mode='dark'] .qnc .icon-box,
+html.liquid-glass[data-theme-mode='dark'] .cj-item,
+html.liquid-glass[data-theme-mode='dark'] .cj-search .md-text-field,
+html.liquid-glass[data-theme-mode='dark'] .room-tab,
+html.liquid-glass[data-theme-mode='dark'] .item-tile,
+html.liquid-glass[data-theme-mode='dark'] .game-card,
+html.liquid-glass[data-theme-mode='dark'] .social-card,
+html.liquid-glass[data-theme-mode='dark'] .info-card,
+html.liquid-glass[data-theme-mode='dark'] .share-expansion,
+html.liquid-glass[data-theme-mode='dark'] .social-input,
+html.liquid-glass[data-theme-mode='dark'] .chat-compose textarea,
+html.liquid-glass[data-theme-mode='dark'] .bitrate-number,
+html.liquid-glass[data-theme-mode='dark'] .search-input,
+html.liquid-glass[data-theme-mode='dark'] .account-source select,
+html.liquid-glass[data-theme-mode='dark'] .default-quality select,
+html.liquid-glass[data-theme-mode='dark'] .lyrics-color-setting input,
+html.liquid-glass[data-theme-mode='dark'] .quality-setting select,
+html.liquid-glass[data-theme-mode='dark'] .sheet-body .opt,
+html.liquid-glass[data-theme-mode='dark'] .message-bubble,
+html.liquid-glass[data-theme-mode='dark'] .platform-chip,
+html.liquid-glass[data-theme-mode='dark'] .duration-chip,
+html.liquid-glass[data-theme-mode='dark'] .legend,
+html.liquid-glass[data-theme-mode='dark'] .node-body {
+  background: rgb(255 255 255 / 0.06);
+  border-color: rgb(255 255 255 / 0.12);
+}
+}
+</style>

@@ -1,6 +1,8 @@
 <script>
   /** 统一灵动岛：歌词、音量反馈与播放控制共享同一个居中容器。
-   * Ctrl+↑/↓ 只在歌词岛尾部展开音量条；暂停后仍保留岛屿以便恢复播放。 */
+   * Ctrl+↑/↓ 只在歌词岛尾部展开音量条；暂停后仍保留岛屿以便恢复播放。
+   * 岛屿常驻 DOM：显隐走 opacity/scale 过渡，宽度由 rAF 弹簧驱动，
+   * 歌词换行或展开控制行时都会带一点过冲再回落，形成 Q 弹的伸缩感。 */
   import { onMount } from 'svelte';
   import { sm } from '../../services/ServiceManager.svelte';
   import {
@@ -139,21 +141,132 @@
     if (sm.appSettingsState.experimentalFeatures) voiceService.start();
   });
 
+  const currentLine = $derived(lineIdx >= 0 && lineIdx < lines.length ? lines[lineIdx].l : '');
+  const show = $derived(!sm.bgmState.lyricsFullScreen && (!!invitation || volumeVisible || (active && label !== '')));
+  const controlsVisible = $derived(expanded && active && !invitation && !volumeVisible);
+
+  /* 自然宽度测量：内容层 width:max-content + flex:0 0 auto，
+     尺寸只由文字与可见行决定，不受外层 width 影响 —— 观察它不会形成反馈回路。
+     分别测「主行」与「含控制行的整体」，按展开态取目标宽度。 */
+  let innerEl = $state(null);
+  let mainEl = $state(null);
+  let mainWidth = $state(0);
+  let fullWidth = $state(0);
+  let layoutLimit = $state(760);
+
+  const targetWidth = $derived(
+    controlsVisible
+      ? Math.min(Math.max(fullWidth, mainWidth), layoutLimit)
+      : Math.min(mainWidth || fullWidth, layoutLimit)
+  );
+
+  let capsuleWidth = $state(0);
+  const STIFFNESS = 260; /* 刚度：越大越快，Q 弹感越紧 */
+  const DAMPING = 26; /* 阻尼：ζ≈0.81，约 1.3% 过冲后迅速收敛 */
+  let springValue = 0;
+  let springVelocity = 0;
+  let springLast = 0;
+  let springFrame = 0;
+  const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function stepSpring(now) {
+    springFrame = 0;
+    const dt = Math.min(0.05, Math.max(0.001, (now - springLast) / 1000));
+    springLast = now;
+    const target = targetWidth;
+    // 半隐式欧拉（质量=1）：先积分速度再积分位置，避免弹簧发散抖动
+    springVelocity += (STIFFNESS * (target - springValue) - DAMPING * springVelocity) * dt;
+    springValue += springVelocity * dt;
+    if (Math.abs(target - springValue) < 0.35 && Math.abs(springVelocity) < 4) {
+      springValue = target;
+      springVelocity = 0;
+      capsuleWidth = target;
+      return;
+    }
+    capsuleWidth = springValue;
+    springFrame = requestAnimationFrame(stepSpring);
+  }
+
+  function startSpring() {
+    if (reducedMotion) {
+      springValue = targetWidth;
+      springVelocity = 0;
+      capsuleWidth = targetWidth;
+      return;
+    }
+    // 收起时不做看不见的动画：直接吸附到新目标，下次展开从正确尺寸开始
+    if (!show) {
+      cancelAnimationFrame(springFrame);
+      springFrame = 0;
+      springValue = targetWidth;
+      springVelocity = 0;
+    }
+    if (springFrame) return;
+    springLast = performance.now();
+    springFrame = requestAnimationFrame(stepSpring);
+  }
+
+  $effect(() => {
+    void targetWidth;
+    void show;
+    startSpring();
+  });
+
+  function measureLimit() {
+    if (typeof window === 'undefined') return;
+    layoutLimit = Math.min(760, Math.max(240, window.innerWidth * 0.94));
+  }
+
+  function syncWidth() {
+    if (innerEl) {
+      const w = Math.ceil(innerEl.getBoundingClientRect().width);
+      if (w > 0 && w !== fullWidth) fullWidth = w;
+    }
+    if (mainEl) {
+      const w = Math.ceil(mainEl.getBoundingClientRect().width);
+      if (w > 0 && w !== mainWidth) mainWidth = w;
+    }
+  }
+
   onMount(() => {
     let unlistenDesktop = null;
+    let observer = null;
+    measureLimit();
+    // 隐藏时也保持测量：宽度始终等于自然内容，展开瞬间不会从错误尺寸弹开
+    syncWidth();
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => syncWidth());
+      if (innerEl) observer.observe(innerEl);
+      if (mainEl) observer.observe(mainEl);
+    }
+    const onResize = () => {
+      measureLimit();
+      syncWidth();
+    };
+    window.addEventListener('resize', onResize);
     import('@tauri-apps/api/event')
       .then(({ listen }) => listen('desktop-lyrics-close-request', () => sm.updateDesktopLyricsEnabled(false)))
       .then((dispose) => (unlistenDesktop = dispose))
       .catch(() => {});
     return () => {
+      cancelAnimationFrame(springFrame);
       clearTimeout(volumeTimer);
       clearTimeout(clickTimer);
+      window.removeEventListener('resize', onResize);
+      observer?.disconnect();
       unlistenDesktop?.();
     };
   });
 
-  const currentLine = $derived(lineIdx >= 0 && lineIdx < lines.length ? lines[lineIdx].l : '');
-  const show = $derived(!sm.bgmState.lyricsFullScreen && (!!invitation || volumeVisible || (active && label !== '')));
+  // 歌词换行（同宽换字）不一定触发尺寸变化，切换后补测一帧。
+  $effect(() => {
+    void currentLine;
+    void label;
+    void controlsVisible;
+    void volumeVisible;
+    const id = requestAnimationFrame(syncWidth);
+    return () => cancelAnimationFrame(id);
+  });
 
   function toggleExpanded() {
     if (invitation) return;
@@ -187,25 +300,28 @@
   }
 </script>
 
-{#if show}
-  <div
-    class="lyric-capsule"
-    class:expanded
-    class:volume-visible={volumeVisible}
-    role={active && !invitation ? 'button' : 'status'}
-    tabindex={active && !invitation ? 0 : -1}
-    aria-expanded={expanded}
-    aria-label={invitation ? '语音频道邀请' : active ? '展开音乐控制' : '背景音乐音量'}
-    onclick={onCapsuleClick}
-    ondblclick={openFullscreenLyrics}
-    onkeydown={(e) => {
-      if (active && (e.key === 'Enter' || e.key === ' ')) {
-        e.preventDefault();
-        toggleExpanded();
-      }
-    }}
-  >
-    <div class="capsule-main">
+<div
+  class="lyric-capsule"
+  class:open={show}
+  class:expanded
+  class:volume-visible={volumeVisible}
+  role={active && !invitation ? 'button' : 'status'}
+  tabindex={show && active && !invitation ? 0 : -1}
+  aria-hidden={!show}
+  aria-expanded={show && expanded}
+  aria-label={invitation ? '语音频道邀请' : active ? '展开音乐控制' : '背景音乐音量'}
+  style:width={capsuleWidth ? `${capsuleWidth}px` : null}
+  onclick={onCapsuleClick}
+  ondblclick={openFullscreenLyrics}
+  onkeydown={(e) => {
+    if (active && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      toggleExpanded();
+    }
+  }}
+>
+  <div class="capsule-inner" bind:this={innerEl}>
+    <div class="capsule-main" bind:this={mainEl}>
       {#if invitation}
         <span class="ms filled lyr-note">podcasts</span>
         <div class="lyr-body invite-body">
@@ -244,35 +360,34 @@
       {/if}
     </div>
 
-    {#if expanded && active && !invitation}
-      <div class="controls" onclick={(e) => e.stopPropagation()}>
-        <button class="control-btn" data-tip={t('previous')} aria-label={t('previous')} onclick={bgmPrevious}>
+    {#if active && !invitation}
+      <div class="controls" class:visible={controlsVisible} aria-hidden={!controlsVisible} onclick={(e) => e.stopPropagation()}>
+        <button class="control-btn" data-tip={t('previous')} aria-label={t('previous')} tabindex={controlsVisible ? 0 : -1} onclick={bgmPrevious}>
           <span class="ms filled">skip_previous</span>
         </button>
-        <button class="control-btn primary" aria-label={sm.bgmState.playing ? t('pause') : t('play')} onclick={bgmToggleAny}>
+        <button class="control-btn primary" aria-label={sm.bgmState.playing ? t('pause') : t('play')} tabindex={controlsVisible ? 0 : -1} onclick={bgmToggleAny}>
           <span class="ms filled">{sm.bgmState.playing ? 'pause' : 'play_arrow'}</span>
         </button>
-        <button class="control-btn" data-tip={t('next')} aria-label={t('next')} onclick={bgmNext}>
+        <button class="control-btn" data-tip={t('next')} aria-label={t('next')} tabindex={controlsVisible ? 0 : -1} onclick={bgmNext}>
           <span class="ms filled">skip_next</span>
         </button>
-        <button class="control-btn" data-tip={modeLabel} aria-label={modeLabel} onclick={cyclePlaybackMode}>
+        <button class="control-btn" data-tip={modeLabel} aria-label={modeLabel} tabindex={controlsVisible ? 0 : -1} onclick={cyclePlaybackMode}>
           <span class="ms filled">{modeIcon}</span>
         </button>
       </div>
     {/if}
   </div>
-{/if}
+</div>
 
 <style>
   .lyric-capsule {
     position: fixed;
     top: 14px;
     left: 50%;
-    transform: translateX(-50%);
     display: flex;
-    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
     max-width: min(760px, 94vw);
-    padding: 9px 14px;
     border-radius: 999px;
     background: rgb(24 24 27 / 0.94);
     color: #ffffff;
@@ -281,13 +396,34 @@
     z-index: 3500;
     cursor: pointer;
     transform-origin: top center;
-    animation: island-in 260ms cubic-bezier(0.05, 0.7, 0.1, 1);
-    transition: border-radius 280ms cubic-bezier(0.05, 0.7, 0.1, 1),
-      box-shadow 240ms ease, padding 280ms cubic-bezier(0.05, 0.7, 0.1, 1);
+    overflow: hidden;
+    opacity: 0;
+    transform: translate(-50%, -14px) scale(0.9);
+    pointer-events: none;
+    /* 宽度由 JS 弹簧逐帧写入，这里只过渡进场/退场与圆角 */
+    transition:
+      opacity 220ms ease,
+      transform 430ms cubic-bezier(0.34, 1.56, 0.64, 1),
+      border-radius 340ms cubic-bezier(0.34, 1.56, 0.64, 1),
+      box-shadow 260ms ease;
+    will-change: width, transform;
   }
-  .lyric-capsule.expanded {
+  .lyric-capsule.open {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+    pointer-events: auto;
+  }
+  .lyric-capsule.open.expanded {
     border-radius: 26px;
     box-shadow: 0 10px 30px rgb(0 0 0 / 0.36), inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  }
+  /* 自然宽度排版层：宽度只由内容决定，不反向受外层约束 */
+  .capsule-inner {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: max-content;
+    flex: 0 0 auto;
   }
   .capsule-main {
     display: flex;
@@ -295,7 +431,9 @@
     justify-content: center;
     gap: 10px;
     min-height: 38px;
-    min-width: 0;
+    padding: 9px 14px;
+    box-sizing: border-box;
+    white-space: nowrap;
   }
   .lyr-note {
     font-size: 20px;
@@ -344,29 +482,45 @@
     max-width: 0;
     opacity: 0;
     overflow: hidden;
-    transition: width 260ms cubic-bezier(0.05, 0.7, 0.1, 1),
-      max-width 260ms cubic-bezier(0.05, 0.7, 0.1, 1), opacity 160ms ease;
+    transition: width 280ms cubic-bezier(0.32, 1.32, 0.5, 1),
+      max-width 280ms cubic-bezier(0.32, 1.32, 0.5, 1), opacity 160ms ease;
   }
   .lyr-volume.visible { width: 174px; max-width: 174px; opacity: 1; }
   .volume-icon { width: 20px; height: 20px; font-size: 20px; flex-shrink: 0; }
   .volume-track { width: 104px; height: 5px; border-radius: 999px; background: rgb(255 255 255 / 0.2); overflow: hidden; }
   .volume-fill { height: 100%; border-radius: inherit; background: #fff; transition: width 140ms ease; }
   .volume-num { min-width: 26px; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
+  /* 控制行收起时高度与内边距归零，被外层 overflow 裁掉；展开时两者同时回弹 */
   .controls {
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 22px;
-    padding: 7px 20px 3px;
+    padding: 0 18px;
+    max-height: 0;
+    opacity: 0;
     overflow: hidden;
-    animation: controls-expand 340ms cubic-bezier(0.05, 0.7, 0.1, 1);
+    pointer-events: none;
+    transform: translateY(-8px) scale(0.96);
+    transform-origin: top center;
+    transition:
+      max-height 400ms cubic-bezier(0.32, 1.32, 0.5, 1),
+      padding 400ms cubic-bezier(0.32, 1.32, 0.5, 1),
+      opacity 200ms ease,
+      transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
   }
-  .controls .control-btn {
-    animation: control-button-in 300ms cubic-bezier(0.05, 0.7, 0.1, 1) both;
+  .controls.visible {
+    max-height: 52px;
+    padding: 5px 18px 2px;
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+    transition:
+      max-height 400ms cubic-bezier(0.32, 1.32, 0.5, 1),
+      padding 400ms cubic-bezier(0.32, 1.32, 0.5, 1),
+      opacity 140ms ease,
+      transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
   }
-  .controls .control-btn:nth-child(2) { animation-delay: 35ms; }
-  .controls .control-btn:nth-child(3) { animation-delay: 70ms; }
-  .controls .control-btn:nth-child(4) { animation-delay: 105ms; }
   .control-btn {
     width: 38px;
     height: 38px;
@@ -378,27 +532,28 @@
     color: #fff;
     background: transparent;
     cursor: pointer;
-    transition: background 140ms ease, transform 140ms ease;
+    flex-shrink: 0;
+    opacity: 0;
+    transform: translateY(6px) scale(0.9);
+    transition:
+      background 140ms ease,
+      opacity 220ms ease,
+      transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
   }
+  .controls.visible .control-btn { opacity: 1; transform: none; }
+  .controls.visible .control-btn:nth-child(2) { transition-delay: 32ms; }
+  .controls.visible .control-btn:nth-child(3) { transition-delay: 64ms; }
+  .controls.visible .control-btn:nth-child(4) { transition-delay: 96ms; }
   .control-btn:hover { background: rgb(255 255 255 / 0.12); }
   .control-btn:active { transform: scale(0.9); }
   .control-btn.primary { background: #fff; color: #18181b; width: 42px; height: 42px; }
   .control-btn .ms { width: 25px; height: 25px; font-size: 25px; }
-  @keyframes island-in { from { opacity: 0; transform: translate(-50%, -12px) scale(0.94); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
-  @keyframes controls-expand {
-    from { max-height: 0; padding-top: 0; padding-bottom: 0; opacity: 0; transform: translateY(-8px) scale(0.96); }
-    to { max-height: 76px; opacity: 1; transform: translateY(0) scale(1); }
-  }
-  @keyframes control-button-in {
-    from { opacity: 0; transform: translateY(-6px) scale(0.9); }
-    to { opacity: 1; transform: translateY(0) scale(1); }
-  }
   @media (max-width: 480px) {
     .lyr-body { max-width: 42vw; }
     .lyr-volume.visible { width: 142px; max-width: 142px; }
     .volume-track { width: 76px; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .lyric-capsule, .lyr-volume, .volume-fill, .control-btn { animation: none; transition: none; }
+    .lyric-capsule, .lyr-volume, .volume-fill, .control-btn, .controls { transition: none; }
   }
 </style>
