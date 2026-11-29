@@ -1,13 +1,13 @@
 name: 🏷️ 发布 Release
 
-# 手动触发：计算版本号（默认 = 最新 Release 的 patch +1，如 2.9.60 → 2.9.61），
-# 复用 build.yml（三平台）与 build-apple.yml（Apple 双端，尽力而为）构建，
-# 然后把产物发布到 GitHub Release。
+# 手动触发：计算版本号（默认 = tauri.conf.json 声明的版本，如 1.0.0；
+# 也可通过 version 入参显式指定），复用 build.yml（三平台）与
+# build-apple.yml（Apple 双端，尽力而为）构建，然后把产物发布到 GitHub Release。
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: '发布版本号（留空则自动 = 最新版本 patch +1）'
+        description: '发布版本号（留空则使用 tauri.conf.json 的版本）'
         type: string
         required: false
         default: ''
@@ -21,6 +21,8 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
+      - name: 检出仓库（读取 conf 版本）
+        uses: actions/checkout@v4
       - name: 计算版本号
         id: v
         env:
@@ -31,13 +33,8 @@ jobs:
           if [ -n "$INPUT" ]; then
             VER="${INPUT#v}"
           else
-            TAG=$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name 2>/dev/null || echo "")
-            BASE="${TAG#v}"
-            if [ -z "$BASE" ]; then BASE="2.9.60"; fi
-            MAJOR=$(echo "$BASE" | cut -d. -f1)
-            MINOR=$(echo "$BASE" | cut -d. -f2)
-            PATCH=$(echo "$BASE" | cut -d. -f3)
-            VER="$MAJOR.$MINOR.$((PATCH + 1))"
+            # 无显式入参时使用应用声明的版本（tauri.conf.json）
+            VER=$(python3 -c "import json;print(json.load(open('src-tauri/tauri.conf.json'))['version'])")
           fi
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "发布版本: v$VER"
