@@ -19,8 +19,8 @@
   import { isAndroid, isWindows, isLinux, isTauri } from '$lib/utils/Platform.svelte';
   import HistoryVersionsPage from './HistoryVersionsPage.svelte';
 
-  /* GitHubProxySelector 常量 */
-  const MIRRORS = ['https://gh.xmly.dev/', 'https://gh-proxy.org/', 'https://ghfast.top/'];
+  /* GitHubProxySelector 常量：加速源仅保留 gh-proxy（xmly/ghfast 已下线） */
+  const MIRRORS = ['https://gh-proxy.org/'];
   const NET_DISK_URL = 'https://astral.fan/quick-start/download-install/';
   const RELEASES_PAGE = 'https://github.com/Lanliy-Sama/Stellaris/releases';
 

@@ -292,7 +292,7 @@ const GITHUB_REPO = 'Stellaris';
 const RELEASES_URL = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases?per_page=20`;
 const RELEASE_PAGE = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`;
 const NET_DISK_URL = 'https://astral.fan/quick-start/download-install/';
-const MIRRORS = ['https://gh.xmly.dev/', 'https://gh-proxy.org/', 'https://ghfast.top/'];
+  const MIRRORS = ['https://gh-proxy.org/'];
 const SPEED_TEST_URL = 'https://github.com/Lanliy-Sama/Stellaris';
 
 /* ============ 应用版本 ============ */
@@ -780,8 +780,13 @@ class ServiceManager {
   async _initAppSettings() {
     let s = await this._getSettings();
     let migrated = false;
-    /* downloadAccelerate 迁移 */
-    if (s.downloadAccelerate === 'https://gh.xmly.dev/') {
+    /* downloadAccelerate 迁移：已下线的加速源（gh.xmly.dev / ghfast.top 等）
+     * 一律重置为 auto（auto 会测速后落到唯一保留的 gh-proxy.org） */
+    if (
+      typeof s.downloadAccelerate === 'string' &&
+      s.downloadAccelerate !== 'auto' &&
+      !MIRRORS.includes(s.downloadAccelerate)
+    ) {
       s.downloadAccelerate = 'auto';
       migrated = true;
     }
