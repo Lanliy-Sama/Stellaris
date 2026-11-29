@@ -1138,6 +1138,23 @@ a {
   position: absolute;
   left: 50%;
   top: calc(100% + 4px);
+  /* 抵消液态玻璃 ::after 的残留（inset:0 / backdrop-filter / mask）：
+   * 玻璃模式会给 .md-fab 等按钮的同一伪元素叠加"中心磨砂 + 中心镂空 mask"，
+   * 不重置的话提示气泡只剩第一个字的宽度，其余被磨砂和 mask 羽化吃掉 */
+  right: auto;
+  bottom: auto;
+  width: max-content;
+  max-width: min(72vw, 420px);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  -webkit-mask-image: none;
+  mask-image: none;
+  -webkit-mask-size: auto;
+  mask-size: auto;
+  -webkit-mask-repeat: repeat;
+  mask-repeat: repeat;
+  -webkit-mask-composite: source-over;
+  mask-composite: add;
   transform: translateX(-50%);
   background: #313034;
   color: #f2f2f2;
@@ -1145,7 +1162,7 @@ a {
   line-height: 16px;
   padding: 4px 8px;
   border-radius: 4px;
-  white-space: nowrap;
+  white-space: normal;
   z-index: 3000;
   pointer-events: none;
   box-shadow: 0 1px 2px rgba(0,0,0,.3), 0 1px 3px 1px rgba(0,0,0,.15);
