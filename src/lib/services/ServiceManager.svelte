@@ -1119,6 +1119,8 @@ class ServiceManager {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
         await invoke('set_desktop_lyrics_click_through', { enabled: this.bgmState.desktopLyricsClickThrough });
+        /* 让歌词窗口同步穿透状态（开启时收起控制条） */
+        await this.syncDesktopLyricsColors();
       } catch (e) {
         console.warn('桌面歌词鼠标穿透同步失败:', e);
       }
@@ -1128,11 +1130,12 @@ class ServiceManager {
   async syncDesktopLyricsColors() {
     if (!isTauri()) return;
     try {
-      /* 颜色经事件下发到歌词窗口（透明 WebView 覆盖层自行渲染） */
+      /* 颜色与穿透状态一并下发到歌词窗口（透明 WebView 覆盖层自行渲染） */
       const { emit } = await import('@tauri-apps/api/event');
       await emit('desktop-lyrics-settings', {
         textColor: this.bgmState.desktopLyricsTextColor,
         auxColor: this.bgmState.desktopLyricsAuxColor,
+        clickThrough: this.bgmState.desktopLyricsClickThrough,
       });
     } catch (e) {
       console.warn('桌面歌词颜色同步失败:', e);

@@ -92,6 +92,7 @@
       .then(({ emit }) => emit('desktop-lyrics-update', {
         title: label,
         playing: sm.bgmState.playing,
+        mode: sm.bgmState.playbackMode,
         line: line ? { l: line.l, tr: line.tr || '', ro: line.ro || '' } : null,
       }))
       .catch(() => {});
@@ -120,6 +121,14 @@
     void lines.length;
     void sm.bgmState.desktopLyricsEnabled;
     tick();
+  });
+
+  /* 播放状态/播放模式变化也要同步到桌面歌词（暂停后 250ms 轮询已停） */
+  $effect(() => {
+    void sm.bgmState.playing;
+    void sm.bgmState.playbackMode;
+    if (!sm.bgmState.desktopLyricsEnabled) return;
+    syncDesktopLyrics();
   });
 
   $effect(() => {
@@ -252,8 +261,24 @@
     };
     window.addEventListener('resize', onResize);
     import('@tauri-apps/api/event')
-      .then(({ listen }) => listen('desktop-lyrics-close-request', () => sm.updateDesktopLyricsEnabled(false)))
-      .then((dispose) => (unlistenDesktop = dispose))
+      .then(({ listen }) => Promise.all([
+        listen('desktop-lyrics-close-request', () => sm.updateDesktopLyricsEnabled(false)),
+        listen('desktop-lyrics-control', (event) => {
+          const action = event.payload?.action;
+          if (action === 'toggle') bgmToggleAny();
+          else if (action === 'next') bgmNext();
+          else if (action === 'previous') bgmPrevious();
+          else if (action === 'mode') {
+            const next = sm.bgmState.playbackMode === 'sequence'
+              ? 'random'
+              : sm.bgmState.playbackMode === 'random'
+                ? 'loop'
+                : 'sequence';
+            sm.updatePlaybackMode(next);
+          }
+        }),
+      ]))
+      .then((results) => { unlistenDesktop = () => results.forEach((dispose) => dispose?.()); })
       .catch(() => {});
     return () => {
       cancelAnimationFrame(springFrame);
