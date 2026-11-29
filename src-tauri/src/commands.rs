@@ -511,7 +511,7 @@ fn apply_lyrics_click_through<R: tauri::Runtime>(
 }
 
 #[tauri::command]
-pub fn set_desktop_lyrics_enabled(enabled: bool, app: AppHandle) -> Result<(), String> {
+pub async fn set_desktop_lyrics_enabled(enabled: bool, app: AppHandle) -> Result<(), String> {
     #[cfg(not(desktop))]
     {
         let _ = enabled;
@@ -534,6 +534,10 @@ pub fn set_desktop_lyrics_enabled(enabled: bool, app: AppHandle) -> Result<(), S
             apply_lyrics_click_through(&window)?;
             return Ok(());
         }
+        // 必须是 async 命令：sync 命令在主线程执行，而
+        // WebviewWindowBuilder::build() 创建 WebView2 时要等事件循环泵消息，
+        // 在主线程上等待 = 死锁（主窗口整体冻结、歌词窗口永远空白）。
+        // async 命令跑在 tokio 工作线程，build() 内部派发到主线程等待即可。
         let window = WebviewWindowBuilder::new(
             &app,
             "desktop-lyrics",
@@ -565,7 +569,7 @@ pub fn set_desktop_lyrics_enabled(enabled: bool, app: AppHandle) -> Result<(), S
 }
 
 #[tauri::command]
-pub fn set_desktop_lyrics_click_through(enabled: bool, app: AppHandle) -> Result<(), String> {
+pub async fn set_desktop_lyrics_click_through(enabled: bool, app: AppHandle) -> Result<(), String> {
     #[cfg(not(desktop))]
     {
         let _ = enabled;
