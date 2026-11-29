@@ -172,12 +172,7 @@ fn accounts() -> &'static Mutex<HashMap<String, Account>> {
 }
 
 fn state_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
-    use tauri::Manager;
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("无法定位应用数据目录: {e}"))?
-        .join("music_platform");
+    let dir = crate::data_root(app).join("music_platform");
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建目录失败: {e}"))?;
     Ok(dir)
 }

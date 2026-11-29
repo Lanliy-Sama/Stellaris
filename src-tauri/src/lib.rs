@@ -40,12 +40,102 @@ const BG_EXTS: &[&str] = &[
     "svg", "ico", "cur", "tif", "tiff", "avif", "heic", "heif", "heics", "jxl",
 ];
 
+/* ============================================================
+ * 数据根目录：安装目录\data 优先（数据随安装目录走）
+ * ------------------------------------------------------------
+ * 应用持久化数据（背景、BGM、共享文件、下载、账号、SQLite）统一
+ * 落在 <安装目录>\data 下。安装目录不可写（如 Program Files 需要
+ * 提权）时自动回退系统应用数据目录；首次切换会把旧位置的数据整体
+ * 迁移过来，升级不丢历史。会话内缓存：目录可写性不会变化。
+ * ============================================================ */
+
+static DATA_ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// 递归复制目录（迁移旧数据用；rename 跨盘失败时兜底）
+fn copy_dir_all(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)?.flatten() {
+        let to = dst.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_dir_all(&entry.path(), &to)?;
+        } else {
+            std::fs::copy(&entry.path(), &to)?;
+        }
+    }
+    Ok(())
+}
+
+/// 把旧数据目录（app_data_dir / app_config_dir）整体搬进新根目录；
+/// 新位置已有同名内容时跳过，绝不覆盖新数据。
+fn migrate_legacy_data(app: &tauri::AppHandle, root: &std::path::Path) {
+    use tauri::Manager;
+    let legacy_dirs = [
+        app.path().app_data_dir().ok(),
+        app.path().app_config_dir().ok(),
+    ];
+    for legacy in legacy_dirs.into_iter().flatten() {
+        if legacy == root || !legacy.is_dir() {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&legacy) else {
+            continue;
+        };
+        let _ = std::fs::create_dir_all(root);
+        for entry in entries.flatten() {
+            let to = root.join(entry.file_name());
+            if to.exists() {
+                continue;
+            }
+            if entry.path().is_dir() {
+                let _ = std::fs::rename(&entry.path(), &to)
+                    .or_else(|_| copy_dir_all(&entry.path(), &to));
+            } else {
+                let _ = std::fs::rename(&entry.path(), &to).or_else(|_| {
+                    std::fs::copy(&entry.path(), &to).map(|_| ())
+                });
+            }
+        }
+    }
+}
+
+/// 应用数据根目录：<安装目录>\data；安装目录不可写时回退 app_data_dir。
+pub fn data_root(app: &tauri::AppHandle) -> std::path::PathBuf {
+    DATA_ROOT
+        .get_or_init(|| {
+            let fallback = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("Stellaris"));
+            if let Some(exe_dir) = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            {
+                let root = exe_dir.join("data");
+                // create_dir_all 对已存在目录即使无写权限也返回 Ok，
+                // 必须用探针文件确认真的可写。
+                if std::fs::create_dir_all(&root).is_ok() {
+                    let probe = root.join(".write_probe");
+                    if std::fs::write(&probe, b"ok").is_ok() {
+                        let _ = std::fs::remove_file(&probe);
+                        migrate_legacy_data(app, &root);
+                        return root;
+                    }
+                }
+            }
+            fallback
+        })
+        .clone()
+}
+
+/// 前端取数据根目录：SQLite 连接串用绝对路径，落到 data\astral.db。
+#[tauri::command]
+pub fn data_root_dir(app: tauri::AppHandle) -> String {
+    data_root(&app).to_string_lossy().into_owned()
+}
+
 /// 应用数据目录（背景文件所在，确保存在）
 fn bg_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("无法定位应用数据目录: {e}"))?;
+    let dir = data_root(app);
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建应用数据目录失败: {e}"))?;
     Ok(dir)
 }
@@ -280,7 +370,7 @@ fn bg_write_end(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
 /// 查询当前背景（None = 未设置）：{ path, ext, version }
 #[tauri::command]
 fn custom_background_info(app: tauri::AppHandle) -> Option<serde_json::Value> {
-    let dir = app.path().app_data_dir().ok()?;
+    let dir = data_root(&app);
     bg_current_file(&dir).map(|(path, ext)| {
         serde_json::json!({
             "path": path.to_string_lossy(),
@@ -309,7 +399,7 @@ fn clear_custom_background(app: tauri::AppHandle) -> Result<(), String> {
  * 背景音乐（BGM）：歌单音频文件 + astralbgm:// 自定义协议
  * ------------------------------------------------------------
  * 与自定义背景同一套分块写入模式：前端按 1MB 分块 base64 经 IPC
- * 流式写入 app_data_dir/bgm/<uuid>.<ext>；播放由前端 <audio> 直接
+ * 流式写入 data/bgm/<uuid>.<ext>；播放由前端 <audio> 直接
  * 引用 astralbgm:// 协议 URL（磁盘直读，重启即恢复）。
  * 歌单元数据（名称/顺序）存 SQLite bgm_playlist 表，文件本体只认 uuid。
  * ============================================================ */
@@ -329,13 +419,9 @@ struct BgmWriteSession {
     tmp: std::path::PathBuf,
 }
 
-/// 背景音乐目录（app_data_dir/bgm，确保存在）
+/// 背景音乐目录（data_root/bgm，确保存在）
 fn bgm_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("无法定位应用数据目录: {e}"))?
-        .join("bgm");
+    let dir = data_root(app).join("bgm");
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建背景音乐目录失败: {e}"))?;
     Ok(dir)
 }
@@ -559,21 +645,16 @@ pub fn run() {
         /* 自定义背景协议：astralbg://localhost/bg → 磁盘上的当前背景文件。
          * 异步 + 独立线程读盘：百 MB 级 GIF 也不阻塞主线程/渲染。 */
         .register_asynchronous_uri_scheme_protocol("astralbg", |ctx, _request, responder| {
-            let dir = ctx.app_handle().path().app_data_dir().ok();
+            let dir = data_root(ctx.app_handle());
             std::thread::spawn(move || {
-                responder.respond(bg_response(dir.as_deref()));
+                responder.respond(bg_response(Some(dir.as_path())));
             });
         })
         /* 背景音乐协议：astralbgm://localhost/<uuid> → 磁盘 bgm/<uuid>.<ext>。
          * 异步 + 独立线程读盘，不阻塞主线程/渲染；支持 Range（媒体管线必需）。
-         * 注意：文件在 app_data_dir/bgm/ 子目录（与 astralbg 根目录不同）。 */
+         * 注意：文件在 data/bgm/ 子目录（与 astralbg 根目录不同）。 */
         .register_asynchronous_uri_scheme_protocol("astralbgm", |ctx, request, responder| {
-            let dir = ctx
-                .app_handle()
-                .path()
-                .app_data_dir()
-                .ok()
-                .map(|p| p.join("bgm"));
+            let dir = data_root(ctx.app_handle()).join("bgm");
             let id = request
                 .uri()
                 .path()
@@ -585,7 +666,7 @@ pub fn run() {
                 .and_then(|v| v.to_str().ok())
                 .map(|s| s.to_string());
             std::thread::spawn(move || {
-                responder.respond(bgm_response(dir.as_deref(), &id, range.as_deref()));
+                responder.respond(bgm_response(Some(dir.as_path()), &id, range.as_deref()));
             });
         })
         .invoke_handler(tauri::generate_handler![
@@ -631,6 +712,7 @@ pub fn run() {
             bg_write_end,
             custom_background_info,
             clear_custom_background,
+            data_root_dir,
             bgm_write_begin,
             bgm_write_append,
             bgm_write_end,

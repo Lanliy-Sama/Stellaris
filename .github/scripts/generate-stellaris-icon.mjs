@@ -26,11 +26,28 @@ function mix(a, b, t) {
 }
 
 const rows = [];
+// The tile used to span 400/1024 of the canvas (78%), leaving an 11% transparent
+// margin on every side, which made the desktop shortcut look smaller than other
+// apps' icons. Windows icons are expected to fill ~90-95% of the frame, so the
+// tile now spans 470/1024 (92%) and the mark scales with it.
+const markScale = 470 / 400;
+const tileHalf = 400 * markScale;
+const tileRadius = 190 * markScale;
+const center = 512;
+const apex = { x: center, y: center + (350 - center) * markScale };
+const leftFoot = { x: center + (360 - center) * markScale, y: center + (650 - center) * markScale };
+const rightFoot = { x: center + (664 - center) * markScale, y: center + (650 - center) * markScale };
+const strokeWidth = 18 * markScale;
+const nodes = [
+  { x: center, y: center + (340 - center) * markScale, r: 82 * markScale },
+  { x: center + (352 - center) * markScale, y: center + (650 - center) * markScale, r: 72 * markScale },
+  { x: center + (672 - center) * markScale, y: center + (650 - center) * markScale, r: 72 * markScale },
+];
 for (let y = 0; y < size; y++) {
   const row = Buffer.alloc(1 + size * 4);
   for (let x = 0; x < size; x++) {
     let r = 0, g = 0, b = 0, a = 0;
-    const tileDistance = roundedRectDistance(x, y, 512, 512, 400, 190);
+    const tileDistance = roundedRectDistance(x, y, center, center, tileHalf, tileRadius);
     const tileAlpha = coverage(tileDistance);
     if (tileAlpha > 0) {
       const t = (x + y) / (size * 2);
@@ -40,10 +57,10 @@ for (let y = 0; y < size; y++) {
       a = Math.round(tileAlpha * 255);
     }
     const lineDistance = Math.min(
-      segmentDistance(x, y, 512, 350, 360, 650),
-      segmentDistance(x, y, 512, 350, 664, 650),
+      segmentDistance(x, y, apex.x, apex.y, leftFoot.x, leftFoot.y),
+      segmentDistance(x, y, apex.x, apex.y, rightFoot.x, rightFoot.y),
     );
-    const lineAlpha = coverage(lineDistance - 18) * 0.9;
+    const lineAlpha = coverage(lineDistance - strokeWidth) * 0.9;
     if (lineAlpha > 0) {
       r = mix(r, 255, lineAlpha);
       g = mix(g, 255, lineAlpha);
@@ -51,9 +68,7 @@ for (let y = 0; y < size; y++) {
       a = Math.max(a, Math.round(lineAlpha * 255));
     }
     const nodeDistance = Math.min(
-      Math.hypot(x - 512, y - 340) - 82,
-      Math.hypot(x - 352, y - 650) - 72,
-      Math.hypot(x - 672, y - 650) - 72,
+      ...nodes.map((n) => Math.hypot(x - n.x, y - n.y) - n.r),
     );
     const nodeAlpha = coverage(nodeDistance);
     if (nodeAlpha > 0) {

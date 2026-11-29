@@ -38,7 +38,12 @@ export async function initDb() {
     const mod = await import('@tauri-apps/plugin-sql');
     const Database = mod.default ?? mod.Database;
     if (!Database) throw new Error('plugin-sql 未导出 Database');
-    sqlDb = await Database.load('sqlite:astral.db');
+    /* 数据库固定落在数据根目录（<安装目录>\data）：plugin-sql 对相对路径
+     * 一律解析到 app_config_dir，传绝对路径即可重定向到 data\astral.db。
+     * sqlx 对 sqlite: 后面的部分只做纯字符串处理，无 URL 编码陷阱。 */
+    const { invoke } = await import('@tauri-apps/api/core');
+    const root = await invoke('data_root_dir');
+    sqlDb = await Database.load(`sqlite:${root.replace(/\\/g, '/')}/astral.db`);
     for (const t of TABLES) {
       await sqlDb.execute(
         `CREATE TABLE IF NOT EXISTS ${t} (id INTEGER PRIMARY KEY, data TEXT NOT NULL)`

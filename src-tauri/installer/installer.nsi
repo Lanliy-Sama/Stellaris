@@ -435,7 +435,36 @@ Var AppStartMenuFolder
 Function StellarisWelcome
   ${IfThen} $PassiveMode = 1 ${|} Abort ${|}
   InitPluginsDir
-  File "/oname=$PLUGINSDIR\astral-bg.bmp" "${ASTRAL_INSTALLER_ASSETS}\background.bmp"
+
+  ; Pick the raster whose width is closest to the page width at the monitor
+  ; DPI. The page scales with DPI, so the 1x art is near 1:1 up to ~150%, the
+  ; 150% raster covers 175-200% and the 2x raster covers 225%+. Every stretch
+  ; stays inside 0.78x..1.25x and uses ONE factor for both axes, which is what
+  ; stops the tile turning into an ellipse; without the DPI pick the 640-wide
+  ; art was upscaled onto a 200% page and looked soft.
+  StrCpy $0 0
+  StrCpy $1 96
+  System::Call 'user32::GetDC(p 0) p .r0'
+  ${If} $0 != 0
+    System::Call 'gdi32::GetDeviceCaps(p r0, i 90) i .r1'
+    System::Call 'user32::ReleaseDC(p 0, p r0)'
+  ${EndIf}
+  ${If} $1 < 156
+    File "/oname=$PLUGINSDIR\astral-bg.bmp" "${ASTRAL_INSTALLER_ASSETS}\background.bmp"
+  ${ElseIf} $1 < 216
+    File "/oname=$PLUGINSDIR\astral-bg.bmp" "${ASTRAL_INSTALLER_ASSETS}\background-150.bmp"
+  ${Else}
+    File "/oname=$PLUGINSDIR\astral-bg.bmp" "${ASTRAL_INSTALLER_ASSETS}\background-200.bmp"
+  ${EndIf}
+
+  ; Drop WS_THICKFRAME and WS_MAXIMIZEBOX so the frame cannot be dragged to a
+  ; different aspect ratio. WS_SYSMENU and WS_MINIMIZEBOX stay, so the close and
+  ; minimise buttons keep working and the window still behaves like a dialog.
+  System::Call 'user32::GetWindowLongW(p $HWNDPARENT, i -16) i .r1'
+  IntOp $1 $1 & 0xFFFAFFFF
+  System::Call 'user32::SetWindowLongW(p $HWNDPARENT, i -16, i r1)'
+  ; SWP_NOSIZE|SWP_NOMOVE|SWP_NOZORDER|SWP_FRAMECHANGED: re-apply the frame.
+  System::Call 'user32::SetWindowPos(p $HWNDPARENT, p 0, i 0, i 0, i 0, i 0, i 0x0027)'
 
   GetDlgItem $R0 $HWNDPARENT 1
   ShowWindow $R0 ${SW_HIDE}
@@ -448,7 +477,9 @@ Function StellarisWelcome
   Pop $WelcomeDialog
   SetCtlColors $WelcomeDialog 0x17324D 0xF5F8FC
 
-  ; 图片承载全部装饰与文案，SS_REALSIZECONTROL 让它随页面和 DPI 缩放。
+  ; Full-page bitmap. SS_REALSIZECONTROL (0x40) stretches the raster over the
+  ; page; with the frame locked above and the DPI-matched raster, that stretch
+  ; is a single uniform factor on both axes.
   ${NSD_CreateBitmap} 0 0 100% 100% ""
   Pop $WelcomeBg
   ${NSD_AddStyle} $WelcomeBg 0x00000040

@@ -274,11 +274,10 @@ pub fn music_stream_offer(track: Value, app: tauri::AppHandle) -> Result<Value, 
 
 #[tauri::command]
 pub fn local_music_stream_offer(track_id: String, app: tauri::AppHandle) -> Result<Value, String> {
-    use tauri::Manager;
     if track_id.len() != 36 || track_id.contains('/') || track_id.contains('\\') || track_id.contains("..") {
         return Err("本地曲目标识无效".into());
     }
-    let directory = app.path().app_data_dir().map_err(|e| e.to_string())?.join("bgm");
+    let directory = crate::data_root(&app).join("bgm");
     let path = std::fs::read_dir(&directory)
         .map_err(|e| e.to_string())?
         .flatten()
@@ -297,8 +296,7 @@ pub fn local_music_stream_offer(track_id: String, app: tauri::AppHandle) -> Resu
 }
 
 fn shared_file_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
-    use tauri::Manager;
-    let directory = app.path().app_data_dir().map_err(|e| e.to_string())?.join("shared_files");
+    let directory = crate::data_root(app).join("shared_files");
     std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
     Ok(directory)
 }
@@ -372,7 +370,6 @@ pub fn room_file_offer(file_id: String) -> Result<Value, String> {
 
 #[tauri::command]
 pub fn room_file_download(peer: String, stream_port: u16, stream_id: String, file_name: String, app: tauri::AppHandle) -> Result<Value, String> {
-    use tauri::Manager;
     let ip: std::net::IpAddr = peer.parse().map_err(|_| "分享端地址无效".to_string())?;
     if stream_id.len() != 36 { return Err("文件流标识无效".into()); }
     let mut remote = TcpStream::connect_timeout(&SocketAddr::new(ip, stream_port), Duration::from_secs(6))
@@ -388,7 +385,7 @@ pub fn room_file_download(peer: String, stream_port: u16, stream_id: String, fil
     let safe_name: String = file_name.chars()
         .map(|c| if c.is_alphanumeric() || matches!(c, '.' | '_' | '-' | ' ') { c } else { '_' })
         .take(128).collect();
-    let directory = app.path().app_data_dir().map_err(|e| e.to_string())?.join("downloads");
+    let directory = crate::data_root(&app).join("downloads");
     std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
     let mut path = directory.join(if safe_name.trim().is_empty() { "download.bin".into() } else { safe_name });
     if path.exists() {
