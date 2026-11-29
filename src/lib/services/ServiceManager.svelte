@@ -995,6 +995,16 @@ class ServiceManager {
     this.bgmState.desktopLyricsClickThrough = s.desktopLyricsClickThrough === true;
     if (/^#[0-9a-f]{6}$/i.test(s.desktopLyricsTextColor || '')) this.bgmState.desktopLyricsTextColor = s.desktopLyricsTextColor.toUpperCase();
     if (/^#[0-9a-f]{6}$/i.test(s.desktopLyricsAuxColor || '')) this.bgmState.desktopLyricsAuxColor = s.desktopLyricsAuxColor.toUpperCase();
+    /* 歌词窗口加载完成后补发颜色与鼠标穿透设置（主窗口握手） */
+    if (isTauri()) {
+      try {
+        const { listen } = await import('@tauri-apps/api/event');
+        await listen('desktop-lyrics-ready', () => {
+          void this.syncDesktopLyricsColors();
+          void this.updateDesktopLyricsClickThrough(this.bgmState.desktopLyricsClickThrough);
+        });
+      } catch { /* 浏览器预览无事件系统 */ }
+    }
     this.bgmState.roomShare = {
       netease: s.roomShare?.netease !== false,
       qq: s.roomShare?.qq !== false,
@@ -1118,10 +1128,11 @@ class ServiceManager {
   async syncDesktopLyricsColors() {
     if (!isTauri()) return;
     try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      await invoke('set_desktop_lyrics_colors', {
-        main: this.bgmState.desktopLyricsTextColor,
-        auxiliary: this.bgmState.desktopLyricsAuxColor,
+      /* 颜色经事件下发到歌词窗口（透明 WebView 覆盖层自行渲染） */
+      const { emit } = await import('@tauri-apps/api/event');
+      await emit('desktop-lyrics-settings', {
+        textColor: this.bgmState.desktopLyricsTextColor,
+        auxColor: this.bgmState.desktopLyricsAuxColor,
       });
     } catch (e) {
       console.warn('桌面歌词颜色同步失败:', e);

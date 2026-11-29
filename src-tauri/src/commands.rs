@@ -493,47 +493,70 @@ pub fn close_watch_window(label: String, app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// 外部链接打开兜底（优先使用 opener 插件）。
+/// 桌面歌词：WebView 覆盖层窗口（透明、无边框、置顶、不抢焦点），
+/// 承载 #desktopLyrics 路由页面；鼠标穿透 = set_ignore_cursor_events。
+static LYRICS_CLICK_THROUGH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[tauri::command]
-pub fn set_desktop_lyrics_enabled(enabled: bool, _app: AppHandle) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        crate::desktop_lyrics_native::set_enabled(enabled);
-        Ok(())
+pub fn set_desktop_lyrics_enabled(enabled: bool, app: AppHandle) -> Result<(), String> {
+    use tauri::{WebviewUrl, WebviewWindowBuilder};
+    let existing = app.get_webview_window("desktop-lyrics");
+    if !enabled {
+        if let Some(window) = existing {
+            window.close().map_err(|e| e.to_string())?;
+        }
+        return Ok(());
     }
-    #[cfg(not(windows))]
-    {
-        let _ = enabled;
-        Err("桌面歌词目前仅支持 Windows".into())
+    if let Some(window) = existing {
+        let _ = window.show();
+        let _ = window.set_always_on_top(true);
+        apply_lyrics_click_through(&window)?;
+        return Ok(());
     }
+    let window = WebviewWindowBuilder::new(
+        &app,
+        "desktop-lyrics",
+        WebviewUrl::App("index.html#desktopLyrics".into()),
+    )
+    .title("Stellaris 桌面歌词")
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(true)
+    .min_inner_size(420.0, 86.0)
+    .inner_size(880.0, 116.0)
+    .focused(false)
+    .focusable(false)
+    .build()
+    .map_err(|e| e.to_string())?;
+    // 吸附主显示器底部居中（近似工作区：留出任务栏高度）
+    if let Ok(Some(monitor)) = window.current_monitor() {
+        let size = window.outer_size().unwrap_or(tauri::PhysicalSize::new(880, 116));
+        let x = monitor.position().x + ((monitor.size().width as i32) - size.width as i32) / 2;
+        let y = monitor.position().y + (monitor.size().height as i32) - size.height as i32 - 72;
+        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+    apply_lyrics_click_through(&window)?;
+    Ok(())
 }
 
 #[tauri::command]
-pub fn set_desktop_lyrics_click_through(enabled: bool, _app: AppHandle) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        crate::desktop_lyrics_native::set_click_through(enabled);
-        Ok(())
+pub fn set_desktop_lyrics_click_through(enabled: bool, app: AppHandle) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    LYRICS_CLICK_THROUGH.store(enabled, Ordering::SeqCst);
+    if let Some(window) = app.get_webview_window("desktop-lyrics") {
+        window.set_ignore_cursor_events(enabled).map_err(|e| e.to_string())?;
     }
-    #[cfg(not(windows))]
-    {
-        let _ = enabled;
-        Err("桌面歌词目前仅支持 Windows".into())
-    }
+    Ok(())
 }
 
-#[tauri::command]
-pub fn set_desktop_lyrics_colors(main: String, auxiliary: String, _app: AppHandle) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        crate::desktop_lyrics_native::set_colors(&main, &auxiliary);
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (main, auxiliary);
-        Err("桌面歌词目前仅支持 Windows".into())
-    }
+fn apply_lyrics_click_through(window: &tauri::WebviewWindow<tauri::Wry>) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    window
+        .set_ignore_cursor_events(LYRICS_CLICK_THROUGH.load(Ordering::SeqCst))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
