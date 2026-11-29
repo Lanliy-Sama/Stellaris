@@ -128,8 +128,10 @@ pub fn data_root(app: &tauri::AppHandle) -> std::path::PathBuf {
 }
 
 /// 前端取数据根目录：SQLite 连接串用绝对路径，落到 data\astral.db。
+/// 注意：crate 根模块里的命令必须是私有 fn，pub fn 会与
+/// #[tauri::command] 生成的 __cmd__ 宏导出冲突（E0255）。
 #[tauri::command]
-pub fn data_root_dir(app: tauri::AppHandle) -> String {
+fn data_root_dir(app: tauri::AppHandle) -> String {
     data_root(&app).to_string_lossy().into_owned()
 }
 

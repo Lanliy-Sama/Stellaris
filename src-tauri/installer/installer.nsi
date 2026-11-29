@@ -437,11 +437,11 @@ Function StellarisWelcome
   InitPluginsDir
 
   ; Pick the raster whose width is closest to the page width at the monitor
-  ; DPI. The page scales with DPI, so the 1x art is near 1:1 up to ~150%, the
-  ; 150% raster covers 175-200% and the 2x raster covers 225%+. Every stretch
-  ; stays inside 0.78x..1.25x and uses ONE factor for both axes, which is what
-  ; stops the tile turning into an ellipse; without the DPI pick the 640-wide
-  ; art was upscaled onto a 200% page and looked soft.
+  ; DPI. The art canvas matches the page aspect (450 x 220 vs ~450 x 210 page),
+  ; so the 1x raster is pixel-exact at 100% DPI, the 1.5x raster is 1:1 at 150%
+  ; and the 2x raster is 1:1 at 200%. Stretches stay inside ~0.84x..1.25x with
+  ; ONE factor for both axes; a single 640-wide raster used to be upscaled 1.5x
+  ; on a 150% monitor, which is what made the page look stretched and soft.
   StrCpy $0 0
   StrCpy $1 96
   System::Call 'user32::GetDC(p 0) p .r0'
@@ -449,9 +449,9 @@ Function StellarisWelcome
     System::Call 'gdi32::GetDeviceCaps(p r0, i 90) i .r1'
     System::Call 'user32::ReleaseDC(p 0, p r0)'
   ${EndIf}
-  ${If} $1 < 156
+  ${If} $1 < 120
     File "/oname=$PLUGINSDIR\astral-bg.bmp" "${ASTRAL_INSTALLER_ASSETS}\background.bmp"
-  ${ElseIf} $1 < 216
+  ${ElseIf} $1 < 168
     File "/oname=$PLUGINSDIR\astral-bg.bmp" "${ASTRAL_INSTALLER_ASSETS}\background-150.bmp"
   ${Else}
     File "/oname=$PLUGINSDIR\astral-bg.bmp" "${ASTRAL_INSTALLER_ASSETS}\background-200.bmp"
@@ -485,7 +485,9 @@ Function StellarisWelcome
   ${NSD_AddStyle} $WelcomeBg 0x00000040
   ${NSD_SetImage} $WelcomeBg "$PLUGINSDIR\astral-bg.bmp" $WelcomeBgImage
 
-  ${NSD_CreateButton} 25% 68% 50% 30u "立即安装"
+  ; 24u sits under the tagline band of the 450x220 art on both SimSun (9pt,
+  ; 1.5 px/DLU) and Tahoma (8pt, 1.625 px/DLU) pages.
+  ${NSD_CreateButton} 25% 80% 50% 24u "立即安装"
   Pop $InstallButton
   System::Call 'uxtheme::SetWindowTheme(p $InstallButton, w " ", w " ")'
   SetCtlColors $InstallButton 0xFFFFFF 0x1677E8

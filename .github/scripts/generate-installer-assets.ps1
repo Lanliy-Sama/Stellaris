@@ -7,25 +7,22 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $output = Join-Path $root 'src-tauri/installer/assets'
 New-Item -ItemType Directory -Force -Path $output | Out-Null
 
-# Design canvas. installer.nsi fits this to the page with ONE factor for both
-# axes (see GetClientRect there), so the artwork is never squashed even if the
-# window is dragged to an odd shape. That single factor is the fix for the
-# "stretched installer looks ugly" bug: SS_REALSIZECONTROL used to scale X and Y
-# independently, turning the round tile into an ellipse and widening the type.
-$dw = 640
-$dh = 460
+# The welcome art is stretched over the whole page by SS_REALSIZECONTROL, so the
+# canvas MUST match the page aspect or the round tile turns into an ellipse.
+# Measured page geometry (NSIS 3 modern UI, SimpChinese):
+#   IDD_INST child rect IDC_CHILDRECT = 300 x 140 dialog units
+#   SimpChinese.nlf selects SimSun 9pt (12px, half-width 6px)
+#   -> 1 DLU = 1.5 px on both axes -> page is ~450 x 210 px (aspect 2.14)
+# English locales use Tahoma 8pt (height unit 13/8) -> ~450 x 228 (aspect 1.98).
+# The canvas below is 450 x 220 (aspect 2.05), which lands within ~5% of both.
+# Rasters are emitted at 1x / 1.5x / 2x so the page always scales by at most
+# ~1.25 on either axis instead of the 1.55x upscale a single 640-wide raster
+# needed on a 200% monitor.
 
-# Base colour is ALSO the page background colour in installer.nsi. Every pixel
-# at the canvas border must be exactly this value, then the letterbox margin the
-# page leaves around the art is invisible instead of a hard seam.
-$br = 247
-$bg = 251
-$bb = 255
-
+$dw = 450
+$dh = 220
 $tagline64 = '5a6J5YWo44CB6Ieq55Sx44CB566A5rSB55qE6IGU5py65L2T6aqM'
 
-# Draws concentric ellipses from the rim inward; the largest is fully
-# transparent so it can never touch the border, and alpha rises toward the centre.
 function Add-Glow {
   param(
     [System.Drawing.Graphics]$G,
@@ -66,26 +63,23 @@ function New-WelcomeArt {
   $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
   $g.ScaleTransform($Scale, $Scale)
 
-  # Fill with the exact page colour, then only soft glows that stop well before
-  # the border. No diagonal wash: a wash would make the border colour vary and
-  # the letterbox margin could not be matched by a single page colour.
-  $base = [System.Drawing.Color]::FromArgb(255, $br, $bg, $bb)
+  $base = [System.Drawing.Color]::FromArgb(255, 247, 251, 255)
   $baseBrush = [System.Drawing.SolidBrush]::new($base)
   $g.FillRectangle($baseBrush, 0, 0, $dw, $dh)
   $baseBrush.Dispose()
 
-  Add-Glow -G $g -Cx 508 -Cy 86 -Rx 104 -Ry 74 -C ([System.Drawing.Color]::FromArgb(30, 96, 205, 235)) -Steps 40 -Power 2.2
-  Add-Glow -G $g -Cx 132 -Cy 374 -Rx 96 -Ry 68 -C ([System.Drawing.Color]::FromArgb(22, 150, 120, 232)) -Steps 40 -Power 2.2
+  Add-Glow -G $g -Cx 340 -Cy 16 -Rx 150 -Ry 84 -C ([System.Drawing.Color]::FromArgb(34, 96, 205, 235)) -Steps 40 -Power 2.2
+  Add-Glow -G $g -Cx 46 -Cy 205 -Rx 140 -Ry 78 -C ([System.Drawing.Color]::FromArgb(26, 150, 120, 232)) -Steps 40 -Power 2.2
 
-  # Rounded app tile at (280,44) size 80: teal to indigo.
+  # Rounded app tile, 80 x 80 at (185, 14), centred on the 450-wide canvas.
   $tile = [System.Drawing.Drawing2D.GraphicsPath]::new()
-  $tile.AddArc(280, 44, 32, 32, 180, 90)
-  $tile.AddArc(328, 44, 32, 32, 270, 90)
-  $tile.AddArc(328, 92, 32, 32, 0, 90)
-  $tile.AddArc(280, 92, 32, 32, 90, 90)
+  $tile.AddArc(185, 14, 32, 32, 180, 90)
+  $tile.AddArc(233, 14, 32, 32, 270, 90)
+  $tile.AddArc(233, 62, 32, 32, 0, 90)
+  $tile.AddArc(185, 62, 32, 32, 90, 90)
   $tile.CloseFigure()
   $tileBrush = [System.Drawing.Drawing2D.LinearGradientBrush]::new(
-    [System.Drawing.Rectangle]::new(280, 44, 80, 80),
+    [System.Drawing.Rectangle]::new(185, 14, 80, 80),
     [System.Drawing.Color]::FromArgb(255, 26, 190, 177),
     [System.Drawing.Color]::FromArgb(255, 55, 108, 235),
     [System.Drawing.Drawing2D.LinearGradientMode]::ForwardDiagonal
@@ -94,17 +88,18 @@ function New-WelcomeArt {
   $tileBrush.Dispose()
   $tile.Dispose()
 
+  # Mark: top node on two strokes landing on two lower nodes.
   $stroke = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(235, 255, 255, 255), 4.5)
   $stroke.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
   $stroke.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
-  $g.DrawLine($stroke, 320, 71, 303, 101)
-  $g.DrawLine($stroke, 320, 71, 338, 101)
+  $g.DrawLine($stroke, 225, 41, 208, 71)
+  $g.DrawLine($stroke, 225, 41, 243, 71)
   $stroke.Dispose()
 
   $node = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::White)
-  $g.FillEllipse($node, 309, 59, 23, 23)
-  $g.FillEllipse($node, 293, 91, 20, 20)
-  $g.FillEllipse($node, 329, 91, 20, 20)
+  $g.FillEllipse($node, 214, 29, 23, 23)
+  $g.FillEllipse($node, 198, 61, 20, 20)
+  $g.FillEllipse($node, 234, 61, 20, 20)
   $node.Dispose()
 
   $format = [System.Drawing.StringFormat]::new()
@@ -113,14 +108,14 @@ function New-WelcomeArt {
 
   $titleBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 23, 50, 77))
   $titleFont = [System.Drawing.Font]::new('Segoe UI', 31, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
-  $g.DrawString('Stellaris', $titleFont, $titleBrush, [System.Drawing.RectangleF]::new(170, 146, 300, 44), $format)
+  $g.DrawString('Stellaris', $titleFont, $titleBrush, [System.Drawing.RectangleF]::new(75, 100, 300, 38), $format)
   $titleFont.Dispose()
   $titleBrush.Dispose()
 
   $tag = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($tagline64))
   $tagBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 96, 117, 138))
   $tagFont = [System.Drawing.Font]::new('Microsoft YaHei UI', 15, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
-  $g.DrawString($tag, $tagFont, $tagBrush, [System.Drawing.RectangleF]::new(100, 200, 440, 32), $format)
+  $g.DrawString($tag, $tagFont, $tagBrush, [System.Drawing.RectangleF]::new(5, 144, 440, 24), $format)
   $tagFont.Dispose()
   $tagBrush.Dispose()
   $format.Dispose()
