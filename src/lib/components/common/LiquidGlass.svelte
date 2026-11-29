@@ -465,6 +465,21 @@ html.liquid-glass .mini-card::after {
   mask-composite: intersect;
 }
 
+/* ---- 按钮中心透明 ----
+ * 玻璃模式下按钮本体的 M3 实色底（primary/secondary-container/surface/
+ * primary-container）会垫在中心磨砂层之下，看起来像“中心一块不透明的
+ * M3 色块、边缘才是玻璃”。统一改为中心透明：磨砂层直接透出壁纸，
+ * 与卡片/菜单的玻璃观感一致。
+ * 选择器带 body 提拔优先级（0,2,2 > 状态规则 0,2,0），
+ * :hover/:active/:disabled 的实色底同样被压成透明。 */
+html.liquid-glass body .md-fab,
+html.liquid-glass body .md-filled-btn,
+html.liquid-glass body .md-tonal-btn,
+html.liquid-glass body .md-elevated-btn,
+html.liquid-glass body .md-outlined-btn {
+  background: transparent;
+}
+
 /* ---- 绝对定位的玻璃元素（基座 position:relative 会盖过组件样式，这里显式恢复） ---- */
 html.liquid-glass .md-switch .thumb,
 html.liquid-glass .nav-items > .selection-indicator,

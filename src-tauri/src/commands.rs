@@ -510,6 +510,7 @@ pub fn set_desktop_lyrics_enabled(enabled: bool, app: AppHandle) -> Result<(), S
     if let Some(window) = existing {
         let _ = window.show();
         let _ = window.set_always_on_top(true);
+        #[cfg(desktop)]
         apply_lyrics_click_through(&window)?;
         return Ok(());
     }
@@ -538,25 +539,33 @@ pub fn set_desktop_lyrics_enabled(enabled: bool, app: AppHandle) -> Result<(), S
         let y = monitor.position().y + (monitor.size().height as i32) - size.height as i32 - 72;
         let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
     }
+    #[cfg(desktop)]
     apply_lyrics_click_through(&window)?;
     Ok(())
+}
+
+#[cfg(desktop)]
+fn apply_lyrics_click_through<R: tauri::Runtime>(
+    window: &tauri::WebviewWindow<R>,
+) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    window
+        .set_ignore_cursor_events(LYRICS_CLICK_THROUGH.load(Ordering::SeqCst))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn set_desktop_lyrics_click_through(enabled: bool, app: AppHandle) -> Result<(), String> {
     use std::sync::atomic::Ordering;
     LYRICS_CLICK_THROUGH.store(enabled, Ordering::SeqCst);
+    // set_ignore_cursor_events 仅桌面平台提供；移动端只记录状态
+    #[cfg(desktop)]
     if let Some(window) = app.get_webview_window("desktop-lyrics") {
         window.set_ignore_cursor_events(enabled).map_err(|e| e.to_string())?;
     }
+    #[cfg(not(desktop))]
+    let _ = &app;
     Ok(())
-}
-
-fn apply_lyrics_click_through(window: &tauri::WebviewWindow<tauri::Wry>) -> Result<(), String> {
-    use std::sync::atomic::Ordering;
-    window
-        .set_ignore_cursor_events(LYRICS_CLICK_THROUGH.load(Ordering::SeqCst))
-        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
