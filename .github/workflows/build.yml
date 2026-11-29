@@ -171,16 +171,21 @@ jobs:
           CFG=""
           VERSION="${{ inputs.version }}"
           if [ -z "$VERSION" ] && [ "${{ github.event_name }}" = "push" ]; then
-            # push 测试构建：版本 = conf 版本 -AlphaN（N = 自上个 release 以来的提交数）
-            BASE=$(node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')).version")
+            # push 测试构建：版本 = 最新 Release 的 patch +1 -AlphaN
+            # （N = 自上个 Release 以来提交数；发布新 Release 后自动归零重新计数）
             TAG=$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name 2>/dev/null || echo "")
             if [ -n "$TAG" ]; then
+              BASE="${TAG#v}"
               ALPHA=$(git rev-list --count "$TAG..HEAD" 2>/dev/null || echo 0)
             else
+              BASE="1.0.0"
               ALPHA=$(git rev-list --count HEAD)
             fi
+            MAJOR=$(echo "$BASE" | cut -d. -f1)
+            MINOR=$(echo "$BASE" | cut -d. -f2)
+            PATCH=$(echo "$BASE" | cut -d. -f3)
             if [ "$ALPHA" -lt 1 ]; then ALPHA=1; fi
-            VERSION="$BASE-Alpha$ALPHA"
+            VERSION="$MAJOR.$MINOR.$((PATCH + 1))-Alpha$ALPHA"
           fi
           if [ -n "$VERSION" ]; then
             echo "{\"version\":\"$VERSION\"}" > "$RUNNER_TEMP/version.json"
@@ -296,16 +301,21 @@ jobs:
           CFG=""
           VERSION="${{ inputs.version }}"
           if [ -z "$VERSION" ] && [ "${{ github.event_name }}" = "push" ]; then
-            # push 测试构建：版本 = conf 版本 -AlphaN（N = 自上个 release 以来的提交数）
-            BASE=$(node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')).version")
+            # push 测试构建：版本 = 最新 Release 的 patch +1 -AlphaN
+            # （N = 自上个 Release 以来提交数；发布新 Release 后自动归零重新计数）
             TAG=$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name 2>/dev/null || echo "")
             if [ -n "$TAG" ]; then
+              BASE="${TAG#v}"
               ALPHA=$(git rev-list --count "$TAG..HEAD" 2>/dev/null || echo 0)
             else
+              BASE="1.0.0"
               ALPHA=$(git rev-list --count HEAD)
             fi
+            MAJOR=$(echo "$BASE" | cut -d. -f1)
+            MINOR=$(echo "$BASE" | cut -d. -f2)
+            PATCH=$(echo "$BASE" | cut -d. -f3)
             if [ "$ALPHA" -lt 1 ]; then ALPHA=1; fi
-            VERSION="$BASE-Alpha$ALPHA"
+            VERSION="$MAJOR.$MINOR.$((PATCH + 1))-Alpha$ALPHA"
           fi
           if [ -n "$VERSION" ]; then
             echo "{\"version\":\"$VERSION\"}" > "$RUNNER_TEMP/version.json"
