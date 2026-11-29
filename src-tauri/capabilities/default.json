@@ -25,6 +25,7 @@
     "sql:allow-execute",
     "sql:allow-select",
     "os:default",
+    "os:allow-hostname",
     "opener:default",
     "opener:allow-open-url",
     "deep-link:default"

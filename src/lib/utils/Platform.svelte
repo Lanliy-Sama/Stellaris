@@ -81,14 +81,12 @@ export function browserLocale() {
   }
 }
 
-/** 本机主机名（Dart Platform.localHostname 的近似） */
+/** 本机主机名（Dart Platform.localHostname 的近似）。
+ * 只信 initPlatform 取到的真实设备名；不要用 userAgentData.platform 兜底 ——
+ * 它在 Windows WebView 里恒为字符串 "Windows"，会被当成设备名/默认用户名。 */
 export function localHostname() {
   try {
-    return (
-      window.__astralHostname ||
-      (navigator.userAgentData && navigator.userAgentData.platform) ||
-      'localhost'
-    ).toString();
+    return (window.__astralHostname || 'localhost').toString();
   } catch {
     return 'localhost';
   }
