@@ -162,11 +162,14 @@ pub async fn create_server_with_id(config: CreateServerConfig) -> Result<String,
 }
 
 #[tauri::command]
-pub fn close_server() {
-    simple::cmd_log("command: close_server 进入");
-    simple::send_udp_to_localhost("[cmd] close_server 进入");
-    simple::close_server();
-    simple::send_udp_to_localhost("[cmd] close_server 退出");
+pub async fn close_server() {
+    let _ = offload(move || {
+        simple::cmd_log("command: close_server 进入");
+        simple::send_udp_to_localhost("[cmd] close_server 进入");
+        simple::close_server();
+        simple::send_udp_to_localhost("[cmd] close_server 退出");
+    })
+    .await;
 }
 
 #[tauri::command]
@@ -182,73 +185,101 @@ pub async fn set_tun_fd(fd: i32) -> Result<(), String> {
 
 /* ==================== 防火墙 / 跃点 ==================== */
 
-#[tauri::command]
-pub fn get_firewall_status(profile_index: u32) -> Result<bool, String> {
-    firewall::get_firewall_status(profile_index)
-        .map_err(|e| format!("获取防火墙状态失败: {}", e))
+/// 把阻塞型系统/网络调用移出主线程。Tauri 的 sync 命令默认在主线程执行，
+/// 防火墙/路由表/网络探测这类毫秒~秒级阻塞调用会直接卡住 UI；
+/// 这里统一转发到 spawn_blocking 线程池，命令本身改为 async。
+async fn offload<T, F>(task: F) -> Result<T, String>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|e| format!("后台任务调度失败: {e}"))
 }
 
 #[tauri::command]
-pub fn set_firewall_status(profile_index: u32, enable: bool) -> Result<(), String> {
-    firewall::set_firewall_status(profile_index, enable)
-        .map_err(|e| format!("设置防火墙状态失败: {}", e))
+pub async fn get_firewall_status(profile_index: u32) -> Result<bool, String> {
+    offload(move || {
+        firewall::get_firewall_status(profile_index)
+            .map_err(|e| format!("获取防火墙状态失败: {}", e))
+    })
+    .await?
 }
 
 #[tauri::command]
-pub fn get_all_interfaces_metrics() -> Vec<(String, u32)> {
-    hops::get_all_interfaces_metrics().unwrap_or_default()
+pub async fn set_firewall_status(profile_index: u32, enable: bool) -> Result<(), String> {
+    offload(move || {
+        firewall::set_firewall_status(profile_index, enable)
+            .map_err(|e| format!("设置防火墙状态失败: {}", e))
+    })
+    .await?
 }
 
 #[tauri::command]
-pub fn set_interface_metric(interface_name: String, metric: u32) -> Result<(), String> {
-    hops::set_interface_metric(&interface_name, metric).map_err(|e| e.to_string())
+pub async fn get_all_interfaces_metrics() -> Vec<(String, u32)> {
+    offload(move || hops::get_all_interfaces_metrics().unwrap_or_default())
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub async fn set_interface_metric(interface_name: String, metric: u32) -> Result<(), String> {
+    offload(move || hops::set_interface_metric(&interface_name, metric).map_err(|e| e.to_string()))
+        .await?
 }
 
 /* ==================== NAT 测试 ==================== */
 
 #[tauri::command]
-pub fn test_network_connectivity(stun_server: String) -> Result<Value, String> {
-    let result = nat_test::test_network_connectivity(stun_server)?;
-    let dto = NetworkTestResultDto {
-        nat_type_v4: result.nat_type_v4,
-        nat_type_v6: result.nat_type_v6,
-        ipv4_latency: result.ipv4_latency,
-        ipv6_latency: result.ipv6_latency,
-    };
-    serde_json::to_value(dto).map_err(|e| e.to_string())
+pub async fn test_network_connectivity(stun_server: String) -> Result<Value, String> {
+    offload(move || {
+        let result = nat_test::test_network_connectivity(stun_server)?;
+        let dto = NetworkTestResultDto {
+            nat_type_v4: result.nat_type_v4,
+            nat_type_v6: result.nat_type_v6,
+            ipv4_latency: result.ipv4_latency,
+            ipv6_latency: result.ipv6_latency,
+        };
+        serde_json::to_value(dto).map_err(|e| e.to_string())
+    })
+    .await?
 }
 
 /* ==================== 魔法墙 ==================== */
 
 #[tauri::command]
-pub fn start_magic_wall() -> Result<(), String> {
-    magic_wall::start_magic_wall()
+pub async fn start_magic_wall() -> Result<(), String> {
+    offload(move || magic_wall::start_magic_wall()).await?
 }
 
 #[tauri::command]
-pub fn stop_magic_wall() -> Result<(), String> {
-    magic_wall::stop_magic_wall()
+pub async fn stop_magic_wall() -> Result<(), String> {
+    offload(move || magic_wall::stop_magic_wall()).await?
 }
 
 #[tauri::command]
-pub fn add_magic_wall_rule(rule: magic_wall::MagicWallRule) -> Result<(), String> {
-    magic_wall::add_magic_wall_rule(rule)
+pub async fn add_magic_wall_rule(rule: magic_wall::MagicWallRule) -> Result<(), String> {
+    offload(move || magic_wall::add_magic_wall_rule(rule)).await?
 }
 
 #[tauri::command]
-pub fn remove_magic_wall_rule(rule_id: String) -> Result<(), String> {
-    magic_wall::remove_magic_wall_rule(rule_id)
+pub async fn remove_magic_wall_rule(rule_id: String) -> Result<(), String> {
+    offload(move || magic_wall::remove_magic_wall_rule(rule_id)).await?
 }
 
 #[tauri::command]
-pub fn update_magic_wall_rule(rule: magic_wall::MagicWallRule) -> Result<(), String> {
-    magic_wall::update_magic_wall_rule(rule)
+pub async fn update_magic_wall_rule(rule: magic_wall::MagicWallRule) -> Result<(), String> {
+    offload(move || magic_wall::update_magic_wall_rule(rule)).await?
 }
 
 #[tauri::command]
-pub fn get_magic_wall_status() -> Result<Value, String> {
-    let status = magic_wall::get_magic_wall_status()?;
-    serde_json::to_value(status).map_err(|e| e.to_string())
+pub async fn get_magic_wall_status() -> Result<Value, String> {
+    offload(move || {
+        let status = magic_wall::get_magic_wall_status()?;
+        serde_json::to_value(status).map_err(|e| e.to_string())
+    })
+    .await?
 }
 
 /* ==================== 平台工具 ==================== */
@@ -303,45 +334,50 @@ fn silent_command(program: &str, args: &[&str]) -> std::process::Command {
 }
 
 /// Npcap 驱动检测（对应 ConnectionConnectGuard.hasNpcapDriver）。
+/// 注册表/服务查询是子进程阻塞调用，移出主线程。
 #[tauri::command]
-pub fn has_npcap_driver() -> bool {
-    #[cfg(target_os = "windows")]
-    {
-        use std::path::PathBuf;
-        let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
-        let candidates = [
-            PathBuf::from(&windir).join("System32\\Npcap\\wpcap.dll"),
-            PathBuf::from(&windir).join("SysWOW64\\Npcap\\wpcap.dll"),
-            PathBuf::from(&windir).join("System32\\drivers\\npcap.sys"),
-            PathBuf::from("C:\\Program Files\\Npcap\\NPFInstall.exe"),
-            PathBuf::from("C:\\Program Files (x86)\\Npcap\\NPFInstall.exe"),
-        ];
-        if candidates.iter().any(|p| p.is_file()) {
-            return true;
-        }
-        // 注册表检查
-        for key in ["SOFTWARE\\Npcap", "SOFTWARE\\WOW6432Node\\Npcap"] {
-            if let Ok(out) = silent_command("reg", &["query", &format!("HKLM\\{}", key)]).output() {
-                if out.status.success() {
-                    return true;
+pub async fn has_npcap_driver() -> bool {
+    offload(move || {
+        #[cfg(target_os = "windows")]
+        {
+            use std::path::PathBuf;
+            let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
+            let candidates = [
+                PathBuf::from(&windir).join("System32\\Npcap\\wpcap.dll"),
+                PathBuf::from(&windir).join("SysWOW64\\Npcap\\wpcap.dll"),
+                PathBuf::from(&windir).join("System32\\drivers\\npcap.sys"),
+                PathBuf::from("C:\\Program Files\\Npcap\\NPFInstall.exe"),
+                PathBuf::from("C:\\Program Files (x86)\\Npcap\\NPFInstall.exe"),
+            ];
+            if candidates.iter().any(|p| p.is_file()) {
+                return true;
+            }
+            // 注册表检查
+            for key in ["SOFTWARE\\Npcap", "SOFTWARE\\WOW6432Node\\Npcap"] {
+                if let Ok(out) = silent_command("reg", &["query", &format!("HKLM\\{}", key)]).output() {
+                    if out.status.success() {
+                        return true;
+                    }
                 }
             }
-        }
-        // 服务检查
-        for svc in ["npcap", "npf"] {
-            if let Ok(out) = silent_command("sc", &["qc", svc]).output() {
-                let text = String::from_utf8_lossy(&out.stdout).to_lowercase();
-                if text.contains("npcap") {
-                    return true;
+            // 服务检查
+            for svc in ["npcap", "npf"] {
+                if let Ok(out) = silent_command("sc", &["qc", svc]).output() {
+                    let text = String::from_utf8_lossy(&out.stdout).to_lowercase();
+                    if text.contains("npcap") {
+                        return true;
+                    }
                 }
             }
+            false
         }
-        false
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        true
-    }
+        #[cfg(not(target_os = "windows"))]
+        {
+            true
+        }
+    })
+    .await
+    .unwrap_or(true)
 }
 
 /// 前端日志落盘（pushLog 镜像，写 %TEMP%\\astral-cmd.log）。
@@ -353,118 +389,125 @@ pub fn frontend_log(msg: String) {
 /// 当前用户登录自启动。HKCU Run 不需要管理员权限，且启动参数可与
 /// 「启动时最小化」同步更新；旧的 ONSTART/HIGHEST 计划任务会让普通用户设置失败。
 #[tauri::command]
-pub fn set_startup(enable: bool, minimize: bool) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-        let output = if enable {
-            let exe = std::env::current_exe()
-                .map_err(|e| e.to_string())?
-                .to_string_lossy()
-                .to_string();
-            let command = if minimize {
-                format!("\"{exe}\" --autostart --minimized")
-            } else {
-                format!("\"{exe}\" --autostart")
-            };
-            silent_command(
-                "reg",
-                &["ADD", RUN_KEY, "/v", "Stellaris", "/t", "REG_SZ", "/d", &command, "/f"],
-            )
-            .output()
-        } else {
-            silent_command("reg", &["DELETE", RUN_KEY, "/v", "Stellaris", "/f"]).output()
-        };
-        match output {
-            Ok(o) if o.status.success() => Ok(()),
-            Ok(o) => {
-                let message = String::from_utf8_lossy(&o.stderr).trim().to_string();
-                Err(if message.is_empty() {
-                    String::from_utf8_lossy(&o.stdout).trim().to_string()
+pub async fn set_startup(enable: bool, minimize: bool) -> Result<(), String> {
+    offload(move || {
+        #[cfg(target_os = "windows")]
+        {
+            const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+            let output = if enable {
+                let exe = std::env::current_exe()
+                    .map_err(|e| e.to_string())?
+                    .to_string_lossy()
+                    .to_string();
+                let command = if minimize {
+                    format!("\"{exe}\" --autostart --minimized")
                 } else {
-                    message
-                })
+                    format!("\"{exe}\" --autostart")
+                };
+                silent_command(
+                    "reg",
+                    &["ADD", RUN_KEY, "/v", "Stellaris", "/t", "REG_SZ", "/d", &command, "/f"],
+                )
+                .output()
+            } else {
+                silent_command("reg", &["DELETE", RUN_KEY, "/v", "Stellaris", "/f"]).output()
+            };
+            match output {
+                Ok(o) if o.status.success() => Ok(()),
+                Ok(o) => {
+                    let message = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                    Err(if message.is_empty() {
+                        String::from_utf8_lossy(&o.stdout).trim().to_string()
+                    } else {
+                        message
+                    })
+                }
+                Err(e) => Err(e.to_string()),
             }
-            Err(e) => Err(e.to_string()),
         }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (enable, minimize);
-        Ok(())
-    }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (enable, minimize);
+            Ok(())
+        }
+    })
+    .await?
 }
 
 /// 经被控端明确授权后，由 RemoteDesktopService 转发的白名单输入事件。
 /// 该命令不接收任意脚本、进程启动或 shell 内容。
+/// 远程会话中高频调用，SendInput 移到后台线程池避免拖慢主线程。
 #[tauri::command]
-pub fn remote_desktop_input(event: Value) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        use windows::Win32::UI::Input::KeyboardAndMouse::*;
-        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SetCursorPos, SM_CXSCREEN, SM_CYSCREEN};
-        let kind = event["kind"].as_str().unwrap_or_default();
-        unsafe fn send_mouse(flags: MOUSE_EVENT_FLAGS, data: u32) -> Result<(), String> {
-            let input = INPUT {
-                r#type: INPUT_MOUSE,
-                Anonymous: INPUT_0 {
-                    mi: MOUSEINPUT { dx: 0, dy: 0, mouseData: data, dwFlags: flags, time: 0, dwExtraInfo: 0 },
-                },
-            };
-            let sent = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
-            if sent == 1 { Ok(()) } else { Err("系统拒绝了鼠标输入".into()) }
-        }
-        unsafe fn send_key(vk: u16, up: bool) -> Result<(), String> {
-            let flags = if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) };
-            let input = INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 },
-                },
-            };
-            let sent = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
-            if sent == 1 { Ok(()) } else { Err("系统拒绝了键盘输入".into()) }
-        }
-        match kind {
-            "move" => {
-                let x = event["x"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
-                let y = event["y"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
-                let width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-                let height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-                let px = (x * (width.saturating_sub(1)) as f64).round() as i32;
-                let py = (y * (height.saturating_sub(1)) as f64).round() as i32;
-                unsafe { SetCursorPos(px, py) }.map_err(|e| e.to_string())
-            }
-            "down" | "up" => {
-                let down = kind == "down";
-                let flags = match (event["button"].as_str().unwrap_or("left"), down) {
-                    ("left", true) => MOUSEEVENTF_LEFTDOWN,
-                    ("left", false) => MOUSEEVENTF_LEFTUP,
-                    ("right", true) => MOUSEEVENTF_RIGHTDOWN,
-                    ("right", false) => MOUSEEVENTF_RIGHTUP,
-                    ("middle", true) => MOUSEEVENTF_MIDDLEDOWN,
-                    ("middle", false) => MOUSEEVENTF_MIDDLEUP,
-                    _ => return Err("鼠标按键无效".into()),
+pub async fn remote_desktop_input(event: Value) -> Result<(), String> {
+    offload(move || {
+        #[cfg(target_os = "windows")]
+        {
+            use windows::Win32::UI::Input::KeyboardAndMouse::*;
+            use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SetCursorPos, SM_CXSCREEN, SM_CYSCREEN};
+            let kind = event["kind"].as_str().unwrap_or_default();
+            unsafe fn send_mouse(flags: MOUSE_EVENT_FLAGS, data: u32) -> Result<(), String> {
+                let input = INPUT {
+                    r#type: INPUT_MOUSE,
+                    Anonymous: INPUT_0 {
+                        mi: MOUSEINPUT { dx: 0, dy: 0, mouseData: data, dwFlags: flags, time: 0, dwExtraInfo: 0 },
+                    },
                 };
-                unsafe { send_mouse(flags, 0) }
+                let sent = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+                if sent == 1 { Ok(()) } else { Err("系统拒绝了鼠标输入".into()) }
             }
-            "wheel" => {
-                let delta = event["delta"].as_f64().unwrap_or(0.0).clamp(-1200.0, 1200.0) as i32;
-                unsafe { send_mouse(MOUSEEVENTF_WHEEL, delta as u32) }
+            unsafe fn send_key(vk: u16, up: bool) -> Result<(), String> {
+                let flags = if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) };
+                let input = INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 },
+                    },
+                };
+                let sent = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+                if sent == 1 { Ok(()) } else { Err("系统拒绝了键盘输入".into()) }
             }
-            "keyDown" | "keyUp" => {
-                let vk = event["vk"].as_u64().unwrap_or(0);
-                if !(1..=254).contains(&vk) { return Err("虚拟键码无效".into()); }
-                unsafe { send_key(vk as u16, kind == "keyUp") }
+            match kind {
+                "move" => {
+                    let x = event["x"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
+                    let y = event["y"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
+                    let width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+                    let height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+                    let px = (x * (width.saturating_sub(1)) as f64).round() as i32;
+                    let py = (y * (height.saturating_sub(1)) as f64).round() as i32;
+                    unsafe { SetCursorPos(px, py) }.map_err(|e| e.to_string())
+                }
+                "down" | "up" => {
+                    let down = kind == "down";
+                    let flags = match (event["button"].as_str().unwrap_or("left"), down) {
+                        ("left", true) => MOUSEEVENTF_LEFTDOWN,
+                        ("left", false) => MOUSEEVENTF_LEFTUP,
+                        ("right", true) => MOUSEEVENTF_RIGHTDOWN,
+                        ("right", false) => MOUSEEVENTF_RIGHTUP,
+                        ("middle", true) => MOUSEEVENTF_MIDDLEDOWN,
+                        ("middle", false) => MOUSEEVENTF_MIDDLEUP,
+                        _ => return Err("鼠标按键无效".into()),
+                    };
+                    unsafe { send_mouse(flags, 0) }
+                }
+                "wheel" => {
+                    let delta = event["delta"].as_f64().unwrap_or(0.0).clamp(-1200.0, 1200.0) as i32;
+                    unsafe { send_mouse(MOUSEEVENTF_WHEEL, delta as u32) }
+                }
+                "keyDown" | "keyUp" => {
+                    let vk = event["vk"].as_u64().unwrap_or(0);
+                    if !(1..=254).contains(&vk) { return Err("虚拟键码无效".into()); }
+                    unsafe { send_key(vk as u16, kind == "keyUp") }
+                }
+                _ => Err("不支持的远程输入类型".into()),
             }
-            _ => Err("不支持的远程输入类型".into()),
         }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = event;
-        Err("当前平台暂不支持远程桌面输入".into())
-    }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = event;
+            Err("当前平台暂不支持远程桌面输入".into())
+        }
+    })
+    .await?
 }
 
 /// 为一起看创建独立网页窗口；先展示网站，再由前端请求系统画面共享选择器。
