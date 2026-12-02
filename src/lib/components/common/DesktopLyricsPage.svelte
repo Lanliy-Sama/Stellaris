@@ -6,8 +6,9 @@
    * 拖动 = 按住后位移超过阈值调 startDragging，原地位移不足判为单击。 */
   import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
+  import KaraokeLine from './KaraokeLine.svelte';
 
-  let state = $state({ title: 'Stellaris', playing: false, mode: 'sequence', line: null });
+  let state = $state({ title: 'Stellaris', playing: false, mode: 'sequence', line: null, position: 0 });
   let colors = $state({ main: '#FFFFFF', aux: '#B3C7E6' });
   let scale = $state(1);
   let rootEl = $state(null);
@@ -105,7 +106,10 @@
     import('@tauri-apps/api/event')
       .then(({ listen }) => Promise.all([
         listen('desktop-lyrics-update', (event) => {
-          state = { title: 'Stellaris', playing: false, mode: 'sequence', line: null, ...event.payload };
+          state = { title: 'Stellaris', playing: false, mode: 'sequence', line: null, position: 0, ...event.payload };
+        }),
+        listen('desktop-lyrics-position', (event) => {
+          state.position = event.payload?.position || 0;
         }),
         listen('desktop-lyrics-settings', (event) => {
           const payload = event.payload || {};
@@ -150,7 +154,13 @@
   style="--lyrics-scale:{scale}; --lyrics-main:{colors.main}; --lyrics-aux:{colors.aux};"
 >
   <div class="lyrics-content" class:playing={state.playing} aria-live="polite">
-    <div class="original">{state.line?.l || state.title}</div>
+    <div class="original">
+      {#if state.line?.words?.length}
+        <KaraokeLine line={state.line} position={state.position} mode="active" />
+      {:else}
+        {state.line?.l || state.title}
+      {/if}
+    </div>
     {#if auxiliary(state.line, 'tr')}
       <div class="auxiliary">{auxiliary(state.line, 'tr')}</div>
     {/if}

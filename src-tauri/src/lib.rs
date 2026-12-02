@@ -8,6 +8,7 @@ mod music_platform;
 mod room_social;
 mod media_controls;
 mod minecraft_lan;
+mod recovery;
 
 /// closeMinimize 共享状态（由前端 set_close_minimize 同步）
 pub struct CloseMinimizeState(pub std::sync::Mutex<bool>);
@@ -132,6 +133,13 @@ pub fn data_root(app: &tauri::AppHandle) -> std::path::PathBuf {
 #[tauri::command]
 fn data_root_dir(app: tauri::AppHandle) -> String {
     data_root(&app).to_string_lossy().into_owned()
+}
+
+/// 前端存活心跳（崩溃快速恢复）：渲染进程每 5s 调一次，
+/// watchdog 检测停跳 30s 后弹原生恢复窗口。
+#[tauri::command]
+fn frontend_heartbeat() {
+    recovery::heartbeat();
 }
 
 /// 应用数据目录（背景文件所在，确保存在）
@@ -605,18 +613,28 @@ fn enforce_single_instance() {
     use windows::Win32::System::Threading::{
         CreateEventW, CreateMutexW, OpenMutexW, SetEvent, SYNCHRONIZATION_ACCESS_RIGHTS,
     };
+    // --relaunch（崩溃恢复"重启应用"）：新实例等待旧进程退出释放互斥量，
+    // 最长约 10 秒，避免重启时新实例被单实例保护直接拒绝。
+    let relaunch = std::env::args().any(|a| a == "--relaunch");
+    let attempts = if relaunch { 20 } else { 1 };
     unsafe {
-        if OpenMutexW(
-            SYNCHRONIZATION_ACCESS_RIGHTS(0x00100000), // SYNCHRONIZE
-            false,
-            w!("Global\\StellarisSingleInstanceMutex"),
-        )
-        .is_ok()
-        {
-            if let Ok(ev) = CreateEventW(None, false, false, w!("Global\\StellarisShowWindowEvent")) {
-                let _ = SetEvent(ev);
+        for attempt in 0..attempts {
+            if OpenMutexW(
+                SYNCHRONIZATION_ACCESS_RIGHTS(0x00100000), // SYNCHRONIZE
+                false,
+                w!("Global\\StellarisSingleInstanceMutex"),
+            )
+            .is_err()
+            {
+                break;
             }
-            std::process::exit(0);
+            if attempt + 1 >= attempts {
+                if let Ok(ev) = CreateEventW(None, false, false, w!("Global\\StellarisShowWindowEvent")) {
+                    let _ = SetEvent(ev);
+                }
+                std::process::exit(0);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
         }
         let _ = CreateMutexW(None, true, w!("Global\\StellarisSingleInstanceMutex"));
     }
@@ -713,6 +731,7 @@ pub fn run() {
             custom_background_info,
             clear_custom_background,
             data_root_dir,
+            frontend_heartbeat,
             bgm_write_begin,
             bgm_write_append,
             bgm_write_end,
@@ -743,6 +762,8 @@ pub fn run() {
             minecraft_lan::minecraft_lan_games,
         ])
         .setup(|app| {
+            // SteamHelper 式崩溃快速恢复：前端 5s 心跳，停跳 30s 弹原生恢复窗
+            recovery::start_watchdog(app.handle().clone());
             // panic 钩子：release GUI 无 stderr，panic 信息落 %TEMP%\astral-panic.log。
             // panic = "abort" 时 hook 先于进程终止执行，任何崩溃现场必留痕。
             {

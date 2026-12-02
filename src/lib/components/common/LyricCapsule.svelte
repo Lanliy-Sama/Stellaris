@@ -16,8 +16,10 @@
   import FullscreenLyricsPage from './FullscreenLyricsPage.svelte';
   import { pushPage } from '../../router/PageRouter.svelte';
   import { t } from '../../i18n/I18n.svelte';
+  import KaraokeLine from './KaraokeLine.svelte';
 
   let lineIdx = $state(-1);
+  let clockMs = $state(0); // 逐字高亮时钟（audio.currentTime 非响应式，由 interval 驱动）
   let expanded = $state(false);
   let volumeVisible = $state(false);
   let volumeTimer = 0;
@@ -88,15 +90,28 @@
   function syncDesktopLyrics() {
     if (!sm.bgmState.desktopLyricsEnabled) return;
     const line = lineIdx >= 0 && lineIdx < lines.length ? lines[lineIdx] : null;
+    const pos = bgmPosition() * 1000;
     import('@tauri-apps/api/event')
       .then(({ emit }) => emit('desktop-lyrics-update', {
         title: label,
         playing: sm.bgmState.playing,
         mode: sm.bgmState.playbackMode,
-        line: line ? { l: line.l, tr: line.tr || '', ro: line.ro || '' } : null,
+        position: pos,
+        line: line ? { l: line.l, tr: line.tr || '', ro: line.ro || '', words: line.words || null } : null,
       }))
       .catch(() => {});
   }
+
+  /* 桌面歌词逐字时钟：仅播放中且有逐字数据时以 ~16fps 推送位置 */
+  $effect(() => {
+    if (!sm.bgmState.desktopLyricsEnabled || !sm.bgmState.playing || !currentLineObj?.words?.length) return;
+    const timer = setInterval(() => {
+      import('@tauri-apps/api/event')
+        .then(({ emit }) => emit('desktop-lyrics-position', { position: bgmPosition() * 1000 }))
+        .catch(() => {});
+    }, 60);
+    return () => clearInterval(timer);
+  });
 
   function tick() {
     if (!lines.length) {
@@ -105,6 +120,7 @@
       return;
     }
     const pos = bgmPosition() * 1000;
+    clockMs = pos;
     let low = 0;
     let high = lines.length;
     while (low < high) {
@@ -137,6 +153,13 @@
     return () => clearInterval(timer);
   });
 
+  /* 逐字高亮时钟：有 words 时 50ms 刷新，逐字过渡才顺滑 */
+  $effect(() => {
+    if (!sm.bgmState.playing || !currentLineObj?.words?.length) return;
+    const timer = setInterval(() => { clockMs = bgmPosition() * 1000; }, 50);
+    return () => clearInterval(timer);
+  });
+
   $effect(() => {
     const pulse = sm.bgmState.volumePulse;
     if (!pulse) return;
@@ -151,6 +174,8 @@
   });
 
   const currentLine = $derived(lineIdx >= 0 && lineIdx < lines.length ? lines[lineIdx].l : '');
+  const currentLineObj = $derived(lineIdx >= 0 && lineIdx < lines.length ? lines[lineIdx] : null);
+  const karaokePos = $derived(clockMs);
   const show = $derived(!sm.bgmState.lyricsFullScreen && (!!invitation || volumeVisible || (active && label !== '')));
   const controlsVisible = $derived(expanded && active && !invitation && !volumeVisible);
 
@@ -368,8 +393,14 @@
         {#if active}
           <span class="ms filled lyr-note">{sm.bgmState.playing ? 'graphic_eq' : 'music_note'}</span>
           <div class="lyr-body">
-            {#if currentLine}
-              <div class="lyr-line">{currentLine}</div>
+            {#if currentLineObj}
+              <div class="lyr-line">
+                {#if currentLineObj.words?.length}
+                  <KaraokeLine line={currentLineObj} position={karaokePos} mode="active" />
+                {:else}
+                  {currentLine}
+                {/if}
+              </div>
               <div class="lyr-track">{label}</div>
             {:else}
               <div class="lyr-line">{label || '　'}</div>
@@ -421,6 +452,10 @@
     align-items: flex-start;
     max-width: min(760px, 94vw);
     border-radius: 999px;
+    /* clip-path 在合成器上执行圆角裁切：宽度弹簧逐帧改写会触发重绘，
+     * backdrop-filter 的圆角取样遮罩会滞后一帧（展开瞬间圆角消失）；
+     * 叠加可插值的 inset round 裁切后，重绘竞态期间圆角仍由合成器保证 */
+    clip-path: inset(0 round 999px);
     background: rgb(24 24 27 / 0.94);
     color: #ffffff;
     box-shadow: 0 5px 18px rgb(0 0 0 / 0.3), inset 0 0 0 1px rgb(255 255 255 / 0.09);
@@ -432,11 +467,14 @@
     opacity: 0;
     transform: translate(-50%, -14px) scale(0.9);
     pointer-events: none;
-    /* 宽度由 JS 弹簧逐帧写入，这里只过渡进场/退场与圆角 */
+    /* 宽度由 JS 弹簧逐帧写入；圆角/clip-path 必须用单调不过冲的 ease：
+     * 过冲曲线（控制点>1）会让 999px→26px 过渡中途超过目标、clip-path 的
+     * inset round 变负 → 圆角裁切失效，展开瞬间闪出方角。 */
     transition:
       opacity 220ms ease,
       transform 430ms cubic-bezier(0.34, 1.56, 0.64, 1),
-      border-radius 340ms cubic-bezier(0.34, 1.56, 0.64, 1),
+      border-radius 300ms cubic-bezier(0.4, 0, 0.2, 1),
+      clip-path 300ms cubic-bezier(0.4, 0, 0.2, 1),
       box-shadow 260ms ease;
     will-change: width, transform;
   }
@@ -447,6 +485,7 @@
   }
   .lyric-capsule.open.expanded {
     border-radius: 26px;
+    clip-path: inset(0 round 26px);
     box-shadow: 0 10px 30px rgb(0 0 0 / 0.36), inset 0 0 0 1px rgb(255 255 255 / 0.12);
   }
   /* 自然宽度排版层：宽度只由内容决定，不反向受外层约束 */

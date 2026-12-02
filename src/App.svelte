@@ -149,7 +149,15 @@
       }
       if (!cancelled) {
         ready = true;
-        if (!desktopLyricsMode) initAppLinks();
+        if (!desktopLyricsMode) {
+          initAppLinks();
+          /* 心跳：Rust 侧 watchdog 据此判断主 WebView 存活（崩溃快速恢复）。
+           * 渲染进程 OOM/卡死时心跳停止 → 弹出原生恢复窗口。 */
+          if (isTauri()) {
+            const { invoke } = await import('@tauri-apps/api/core');
+            setInterval(() => { void invoke('frontend_heartbeat').catch(() => {}); }, 5000);
+          }
+        }
       }
     })();
     return () => {

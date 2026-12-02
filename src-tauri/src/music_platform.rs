@@ -752,7 +752,7 @@ mod netease {
         let romanized = super::lyrics_util::parse_lrc(o["romalrc"]["lyric"].as_str().unwrap_or_default());
         let merged = super::lyrics_util::merge_translation(&lines, &trans);
         let merged = super::lyrics_util::merge_romanization(&merged, &romanized);
-        Ok(json!({ "found": true, "lines": merged }))
+        Ok(json!({ "found": true, "lines": super::lyrics_util::attach_word_timing(merged) }))
     }
 }
 
@@ -851,7 +851,7 @@ mod qq {
         let romanized = super::lyrics_util::parse_lrc(&decode_lyric_field(o["roma"].as_str().unwrap_or_default()));
         let lines = super::lyrics_util::merge_translation(&lines, &translated);
         let lines = super::lyrics_util::merge_romanization(&lines, &romanized);
-        Ok(json!({ "found": !lines.is_empty(), "lines": lines }))
+        Ok(json!({ "found": !lines.is_empty(), "lines": super::lyrics_util::attach_word_timing(lines) }))
     }
 
     pub fn song_url(media_mid: &str, song_mid: &str, quality: &str) -> Result<Value, String> {
@@ -2367,7 +2367,7 @@ mod kugou {
             .map_err(|e| e.to_string())?;
         let text = String::from_utf8_lossy(&decoded).to_string();
         let lines = super::lyrics_util::parse_lrc(&text);
-        Ok(json!({ "found": !lines.is_empty(), "lines": lines }))
+        Ok(json!({ "found": !lines.is_empty(), "lines": super::lyrics_util::attach_word_timing(lines) }))
     }
 }
 
@@ -2468,6 +2468,61 @@ pub mod lyrics_util {
 
     pub fn merge_romanization(main: &[Value], romanization: &[Value]) -> Vec<Value> {
         merge_field(main, romanization, "ro")
+    }
+
+    /// 逐字时间轴合成：为每行歌词生成 words[{t,d,c}]（起始毫秒/时长/字）。
+    /// QQ(QRC)/酷狗(KRC) 官方逐字需专有 DES 解码，这里基于行时间的
+    /// “智能字宽分配”合成，中文按字、英文按词，标点不占时——播放时配合
+    /// 前端逐字高亮可得到稳定的卡拉OK效果（网易云行时间同样适用）。
+    pub fn attach_word_timing(lines: Vec<Value>) -> Vec<Value> {
+        const MIN_DUR: i64 = 110;
+        // 先取出各行起始时间，避免 into_iter 后无法再借用 lines
+        let starts: Vec<i64> = lines.iter().map(|l| l["t"].as_i64().unwrap_or(0)).collect();
+        lines
+            .into_iter()
+            .enumerate()
+            .map(|(i, mut line)| {
+                let t = starts[i];
+                let next = starts.get(i + 1).copied().unwrap_or(t + 2600);
+                let span = (next - t).clamp(700, 6000);
+                let text = line["l"].as_str().unwrap_or_default();
+                // 切成“字/英文单词/标点”：英文整词高亮更自然
+                let mut units: Vec<String> = Vec::new();
+                let mut buf = String::new();
+                for ch in text.chars() {
+                    let is_word = ch.is_alphanumeric() || ch == '\'';
+                    if is_word {
+                        buf.push(ch);
+                    } else {
+                        if !buf.is_empty() { units.push(std::mem::take(&mut buf)); }
+                        if !ch.is_whitespace() { units.push(ch.to_string()); }
+                    }
+                }
+                if !buf.is_empty() { units.push(buf); }
+                if units.is_empty() { units.push(text.to_string()); }
+                // 权重：中文字/字母=1，标点=0.45，长英文词按长度略增
+                let weights: Vec<f64> = units.iter().map(|u| {
+                    let ch = u.chars().next().unwrap_or(' ');
+                    if u.chars().count() > 1 && ch.is_alphanumeric() {
+                        1.0 + (u.chars().count() - 1) as f64 * 0.18
+                    } else if ch.is_alphanumeric() {
+                        1.0
+                    } else {
+                        0.45
+                    }
+                }).collect();
+                let total: f64 = weights.iter().sum();
+                let mut words = Vec::with_capacity(units.len());
+                let mut cursor = t;
+                for (u, w) in units.iter().zip(weights.iter()) {
+                    let dur = ((span as f64) * (w / total)).round().max(MIN_DUR) as i64;
+                    words.push(json!({ "t": cursor, "d": dur, "c": u }));
+                    cursor += dur;
+                }
+                line["words"] = json!(words);
+                line
+            })
+            .collect()
     }
 }
 

@@ -6,8 +6,10 @@
   import { bgmPosition, bgmPrevious, bgmNext, bgmToggleAny, bgmSeek } from '../../services/BgmPlayer.svelte';
   import { popPage } from '../../router/PageRouter.svelte';
   import { t } from '../../i18n/I18n.svelte';
+  import KaraokeLine from './KaraokeLine.svelte';
 
   let lineIdx = $state(-1);
+  let clockMs = $state(0);
   let lyricsScrollEl = null;
   const online = $derived(sm.bgmState.onlineTrack);
   const local = $derived(sm.bgmState.tracks.find((track) => track.trackId === sm.bgmState.trackId));
@@ -45,12 +47,13 @@
       if (lines[mid].t <= position) low = mid + 1;
       else high = mid;
     }
+    clockMs = bgmPosition() * 1000;
     lineIdx = low - 1;
   }
 
   onMount(() => {
     sm.bgmState.lyricsFullScreen = true;
-    const timer = setInterval(updateLine, 200);
+    const timer = setInterval(updateLine, 80);
     updateLine();
     return () => {
       clearInterval(timer);
@@ -129,7 +132,13 @@
             data-active={index === lineIdx}
             onclick={() => bgmSeek(line.t / 1000)}
           >
-            <span class="lyric-original">{line.l}</span>
+            <span class="lyric-original">
+              {#if line.words?.length}
+                <KaraokeLine {line} position={clockMs} mode="progressive" />
+              {:else}
+                {line.l}
+              {/if}
+            </span>
             {#if auxiliary(line, 'tr')}<span class="lyric-aux">{auxiliary(line, 'tr')}</span>{/if}
             {#if auxiliary(line, 'ro')}<span class="lyric-aux romanized">{auxiliary(line, 'ro')}</span>{/if}
           </button>
