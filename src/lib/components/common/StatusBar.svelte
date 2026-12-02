@@ -57,11 +57,22 @@
     setLocale(locale);
   }
 
+  let cachedWindow = null;
+  async function tauriWindow() {
+    if (cachedWindow) return cachedWindow;
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    cachedWindow = getCurrentWindow();
+    return cachedWindow;
+  }
+
   async function startDrag(event) {
     if (event.button !== 0 || event.target.closest('button, input, select, a, [role="button"]')) return;
+    // 触摸/触控笔：阻止 WebView2 把触摸识别成滚动手势（touch-action:none 配合），
+    // 确保 pointer 事件持续传递，startDragging 能被正确触发。
+    if (event.pointerType && event.pointerType !== 'mouse') event.preventDefault();
     try {
-      const { getCurrentWindow } = await import('@tauri-apps/api/window');
-      await getCurrentWindow().startDragging();
+      const win = await tauriWindow();
+      await win.startDragging();
     } catch { /* 浏览器预览不支持窗口拖动 */ }
   }
 </script>
@@ -152,6 +163,9 @@
     align-items: center;
     padding: 0 0 0 16px;
     flex-shrink: 0;
+    /* 触屏拖动：阻止 WebView2 把触摸当作滚动/平移手势吞掉，
+     * 让 pointerdown 持续传递并由 startDragging 处理窗口拖动 */
+    touch-action: none;
   }
   .status-bar.small {
     height: 36px;

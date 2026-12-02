@@ -630,6 +630,120 @@ pub async fn set_desktop_lyrics_click_through(enabled: bool, app: AppHandle) -> 
     }
 }
 
+/// 内存优化：裁剪 Stellaris 自身进程树的工作集，并压缩宿主进程的堆。
+/// 进程树 = 宿主进程 + WebView2（msedgewebview2.exe，真正的大头）+ EasyTier 等子进程：
+/// 工作集里的闲置页交还给系统（物理内存下降）；宿主进程自身的堆做一次 HeapCompact，
+/// 把末尾的空闲块解除提交（虚拟内存/页面文件占用下降）。
+/// 返回成功裁剪的进程数，供前端提示。
+#[tauri::command]
+pub async fn optimize_memory() -> Result<serde_json::Value, String> {
+    offload(move || {
+        #[cfg(target_os = "windows")]
+        {
+            match trim_process_tree() {
+                Ok(trimmed) => Ok(serde_json::json!({ "success": true, "trimmed": trimmed })),
+                Err(e) => Err(e),
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Ok(serde_json::json!({ "success": true, "trimmed": 0 }))
+        }
+    })
+    .await?
+}
+
+/// 裁剪当前进程及其全部子孙进程的工作集，并压缩当前进程的堆；返回成功裁剪的进程数。
+/// 子进程用 PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA 打开（EmptyWorkingSet
+/// 的最低要求），已退出或受保护的进程直接跳过。
+#[cfg(target_os = "windows")]
+fn trim_process_tree() -> Result<usize, String> {
+    use std::collections::{HashMap, HashSet};
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
+    use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_SET_QUOTA,
+    };
+
+    // 1) 进程快照：pid → 父 pid
+    let mut parents: HashMap<u32, u32> = HashMap::new();
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+            .map_err(|e| format!("创建进程快照失败: {e}"))?;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
+                if Process32NextW(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snapshot);
+    }
+
+    // 2) 自宿主进程向下收集子孙（WebView2 浏览器进程挂在宿主下，
+    //    GPU/渲染进程再挂在浏览器进程下）；visited 同时防 PID 复用造成的环
+    let root = unsafe { GetCurrentProcessId() };
+    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+    for (&pid, &parent) in &parents {
+        children.entry(parent).or_default().push(pid);
+    }
+    let mut visited: HashSet<u32> = HashSet::new();
+    let mut queue = vec![root];
+    while let Some(pid) = queue.pop() {
+        if !visited.insert(pid) {
+            continue;
+        }
+        if let Some(kids) = children.get(&pid) {
+            queue.extend(kids.iter().copied());
+        }
+    }
+
+    // 3) 逐个裁剪工作集。伪句柄无需关闭；OpenProcess 得到的真实句柄用完即关
+    let mut trimmed = 0usize;
+    for &pid in &visited {
+        unsafe {
+            let process: HANDLE = if pid == root {
+                GetCurrentProcess()
+            } else {
+                match OpenProcess(
+                    PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA,
+                    false,
+                    pid,
+                ) {
+                    Ok(handle) => handle,
+                    Err(_) => continue,
+                }
+            };
+            let ok = EmptyWorkingSet(process).is_ok();
+            if pid != root {
+                let _ = CloseHandle(process);
+            }
+            if ok {
+                trimmed += 1;
+            }
+        }
+    }
+
+    // 4) 宿主进程自身的堆：合并空闲块并解除末尾空闲块的提交
+    unsafe {
+        if let Ok(heap) = GetProcessHeap() {
+            HeapCompact(heap, HEAP_FLAGS(0));
+        }
+    }
+    Ok(trimmed)
+}
+
 #[tauri::command]
 pub fn open_external(url: String) -> Result<(), String> {
     open_url_fallback(&url)

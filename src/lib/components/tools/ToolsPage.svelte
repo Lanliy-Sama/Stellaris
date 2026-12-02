@@ -9,8 +9,11 @@
   import NatTestPage from '$lib/components/nat/NatTestPage.svelte';
   import PersonalizationSection from './PersonalizationSection.svelte';
   import { pushPage } from '$lib/router/PageRouter.svelte';
-  import { isWindows } from '$lib/utils/Platform.svelte';
+  import { isWindows, isTauri } from '$lib/utils/Platform.svelte';
   import { t } from '$lib/i18n/I18n.svelte';
+  import { snackSuccess, snackError } from '$lib/components/common/SnackbarStore.svelte';
+
+  let optimizing = $state(false);
 
   /* 魔法墙仅 Windows 提供（WFP 规则） */
   const showMagicWall = isWindows();
@@ -23,6 +26,29 @@
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       pushPage(target);
+    }
+  }
+
+  async function optimizeMemory() {
+    if (optimizing) return;
+    if (!isTauri()) { snackError('内存优化需在应用中运行'); return; }
+    optimizing = true;
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const result = await invoke('optimize_memory');
+      const trimmed = Number(result?.trimmed) || 0;
+      snackSuccess(trimmed > 1 ? `已优化 ${trimmed} 个进程的多余内存占用` : '已清理多余内存占用');
+    } catch (e) {
+      snackError('内存优化失败: ' + (e?.message || e));
+    } finally {
+      optimizing = false;
+    }
+  }
+
+  function onMemoryKeydown(e) {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      void optimizeMemory();
     }
   }
 </script>
@@ -105,6 +131,34 @@
       </div>
     </div>
 
+    <!-- 内存优化：释放物理内存与虚拟内存（页面文件）中的闲置工作集 -->
+    <div
+      class="md-card tool-card"
+      role="button"
+      tabindex="0"
+      aria-disabled={optimizing}
+      class:busy={optimizing}
+      onclick={optimizeMemory}
+      onkeydown={onMemoryKeydown}
+    >
+      <div class="md-list-tile two-line tool-tile">
+        <span class="tile-leading">
+          <Icon name={optimizing ? 'hourglass_top' : 'memory'} size={24} color="var(--md-primary)" />
+        </span>
+        <span class="tile-content">
+          <span class="tile-title" style="font-weight:500">
+            {optimizing ? '正在优化内存…' : '内存优化'}
+          </span>
+          <span class="tile-subtitle" style="font-size:12px; line-height:16px"
+            >清理 Stellaris 及其内嵌进程的多余内存占用</span
+          >
+        </span>
+        <span class="tile-trailing">
+          <Icon name={optimizing ? 'progress_activity' : 'cleaning_services'} color="var(--md-on-surface-variant)" />
+        </span>
+      </div>
+    </div>
+
     <div
       class="md-title-medium section-title"
     >{t('personalization')}</div>
@@ -132,6 +186,20 @@
   /* 卡片间距 8 */
   .tool-card + .tool-card {
     margin-top: 8px;
+  }
+  /* 内存优化进行中：降低透明度并禁用指针，避免重复触发 */
+  .tool-card.busy {
+    opacity: 0.55;
+    pointer-events: none;
+    cursor: default;
+  }
+  .tool-card.busy .tile-trailing .ms {
+    animation: tool-card-spin 1.2s linear infinite;
+  }
+  @keyframes tool-card-spin {
+    to {
+      transform: rotate(360deg);
+    }
   }
   .section-title {
     padding: 18px 0 8px 4px;

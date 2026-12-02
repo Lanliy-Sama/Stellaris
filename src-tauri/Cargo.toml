@@ -56,6 +56,9 @@ windows = { version = "0.52.0", features = [
     "Win32_UI_WindowsAndMessaging",
     "Win32_Graphics_Gdi",
     "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Diagnostics_ToolHelp",
 ] }
 
 # QQ 扫码 MQTT/WS 登录通道（桌面端专用）：native-tls 在非 Windows/macOS

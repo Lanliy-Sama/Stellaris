@@ -603,39 +603,53 @@ fn bgm_delete(app: tauri::AppHandle, id: String) -> Result<(), String> {
 }
 
 
-/// 单实例保护（Windows）：OpenMutexW 探测到已有实例 → SetEvent 唤醒其
-/// 主窗口（show+focus）后直接退出，杜绝双进程双托盘图标与 EasyTier
-/// 端口互抢。（windows 0.52 的 GetLastError 生成为 Result<()>，无法
-/// 取码，故用 OpenMutexW 探测而非 CreateMutexW + 错误码比对。）
+/// 探测到已在运行的实例（互斥量存在）则 SetEvent 唤醒其主窗口（show+focus）
+/// 并返回 true。
+#[cfg(target_os = "windows")]
+fn wake_existing_instance() -> bool {
+    use windows::core::w;
+    use windows::Win32::System::Threading::{
+        CreateEventW, OpenMutexW, SetEvent, SYNCHRONIZATION_ACCESS_RIGHTS,
+    };
+    unsafe {
+        // OpenMutexW 而非 CreateMutexW + 错误码比对：windows 0.52 的 GetLastError
+        // 只返回 Result<()>，取不到 ERROR_ALREADY_EXISTS。
+        if OpenMutexW(
+            SYNCHRONIZATION_ACCESS_RIGHTS(0x00100000), // SYNCHRONIZE
+            false,
+            w!("Global\\StellarisSingleInstanceMutex"),
+        )
+        .is_err()
+        {
+            return false;
+        }
+        if let Ok(ev) = CreateEventW(None, false, false, w!("Global\\StellarisShowWindowEvent")) {
+            let _ = SetEvent(ev);
+        }
+    }
+    true
+}
+
+/// 单实例保护（Windows）：探测到已有实例 → 唤醒其主窗口后直接退出，杜绝
+/// 双进程双托盘图标与 EasyTier 端口互抢。
 #[cfg(target_os = "windows")]
 fn enforce_single_instance() {
     use windows::core::w;
-    use windows::Win32::System::Threading::{
-        CreateEventW, CreateMutexW, OpenMutexW, SetEvent, SYNCHRONIZATION_ACCESS_RIGHTS,
-    };
+    use windows::Win32::System::Threading::CreateMutexW;
     // --relaunch（崩溃恢复"重启应用"）：新实例等待旧进程退出释放互斥量，
     // 最长约 10 秒，避免重启时新实例被单实例保护直接拒绝。
     let relaunch = std::env::args().any(|a| a == "--relaunch");
     let attempts = if relaunch { 20 } else { 1 };
-    unsafe {
-        for attempt in 0..attempts {
-            if OpenMutexW(
-                SYNCHRONIZATION_ACCESS_RIGHTS(0x00100000), // SYNCHRONIZE
-                false,
-                w!("Global\\StellarisSingleInstanceMutex"),
-            )
-            .is_err()
-            {
-                break;
-            }
-            if attempt + 1 >= attempts {
-                if let Ok(ev) = CreateEventW(None, false, false, w!("Global\\StellarisShowWindowEvent")) {
-                    let _ = SetEvent(ev);
-                }
-                std::process::exit(0);
-            }
-            std::thread::sleep(std::time::Duration::from_millis(500));
+    for attempt in 0..attempts {
+        if !wake_existing_instance() {
+            break;
         }
+        if attempt + 1 >= attempts {
+            std::process::exit(0);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    unsafe {
         let _ = CreateMutexW(None, true, w!("Global\\StellarisSingleInstanceMutex"));
     }
 }
@@ -649,6 +663,10 @@ pub fn run() {
     // 否则它会占住互斥量让提权副本被当成第二实例拒绝。
     #[cfg(all(target_os = "windows", desktop))]
     {
+        // 已有实例在运行（必然是提权的）：直接唤醒它，不必再弹一次 UAC
+        if wake_existing_instance() {
+            return;
+        }
         if !astral_core::api::utils::check_sudo() {
             return;
         }
@@ -744,6 +762,7 @@ pub fn run() {
             clear_custom_background,
             data_root_dir,
             frontend_heartbeat,
+            optimize_memory,
             bgm_write_begin,
             bgm_write_append,
             bgm_write_end,
