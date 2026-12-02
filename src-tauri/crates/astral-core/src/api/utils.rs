@@ -18,7 +18,9 @@ pub fn check_sudo() -> bool {
             stdcmd.arg(AUTOSTART_ARG);
         }
         elevated_command::Command::new(stdcmd)
-            .output()
+            // 提权后的新实例是常驻 GUI 进程：必须用 spawn 而非 output，
+            // 否则父进程会一直等待子进程退出而卡死。随后本进程应立即退出。
+            .spawn()
             .expect("Failed to run elevated command");
     }
     is_elevated

@@ -642,6 +642,18 @@ fn enforce_single_instance() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Windows 下创建 Wintun TUN 适配器必须管理员权限。安装器虽以管理员
+    // 安装（perMachine），但 RunAsUser 启动的应用本身是非提权的——
+    // 没有这一步，连接房间时会确定性失败并提示“无法创建TUN”。
+    // 必须在单实例保护之前：未提权实例先拉起提权副本并退出，
+    // 否则它会占住互斥量让提权副本被当成第二实例拒绝。
+    #[cfg(all(target_os = "windows", desktop))]
+    {
+        if !astral_core::api::utils::check_sudo() {
+            return;
+        }
+    }
+
     // 单实例保护必须在 Tauri 初始化之前（第二实例直接退出）
     #[cfg(target_os = "windows")]
     enforce_single_instance();
