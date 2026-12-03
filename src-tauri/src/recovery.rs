@@ -7,11 +7,11 @@ mod platform {
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{LazyLock, Mutex};
     use std::time::Instant;
-    use tauri::AppHandle;
+    use tauri::{AppHandle, Manager};
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
-        CreateSolidBrush, GetStockObject, COLORREF, DEFAULT_GUI_FONT, HGDIOBJ,
+        CreateSolidBrush, GetStockObject, DEFAULT_GUI_FONT, HGDIOBJ,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::*;

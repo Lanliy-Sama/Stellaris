@@ -2515,7 +2515,7 @@ pub mod lyrics_util {
                 let mut words = Vec::with_capacity(units.len());
                 let mut cursor = t;
                 for (u, w) in units.iter().zip(weights.iter()) {
-                    let dur = ((span as f64) * (w / total)).round().max(MIN_DUR) as i64;
+                    let dur = ((span as f64) * (w / total)).round().max(MIN_DUR as f64) as i64;
                     words.push(json!({ "t": cursor, "d": dur, "c": u }));
                     cursor += dur;
                 }

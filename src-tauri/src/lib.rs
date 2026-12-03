@@ -762,7 +762,7 @@ pub fn run() {
             clear_custom_background,
             data_root_dir,
             frontend_heartbeat,
-            optimize_memory,
+            commands::optimize_memory,
             bgm_write_begin,
             bgm_write_append,
             bgm_write_end,
