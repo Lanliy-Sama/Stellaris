@@ -215,7 +215,12 @@
     }
 
     async broadcastPresence(replyTo = '') {
-      const payload = { accounts: this.ownAccounts, reply: !!replyTo, lanGames: await this._localLanGames() };
+      const payload = {
+        accounts: this.ownAccounts,
+        reply: !!replyTo,
+        lanGames: await this._localLanGames(),
+        app: sm.appVersion || '',
+      };
       if (replyTo) await this._sendOne(replyTo, 'presence', payload);
       else await this.broadcast('presence', payload);
     }
@@ -250,7 +255,13 @@
         })).filter((game) => game.port > 0 && game.port <= 65535);
         this.members = [
           ...this.members.filter((m) => m.peer !== peer),
-          { peer, nickname: message.sender || '房员', lastSeen: now, lanGames },
+          {
+            peer,
+            nickname: message.sender || '房员',
+            lastSeen: now,
+            lanGames,
+            app: typeof payload.app === 'string' ? payload.app.slice(0, 64) : '',
+          },
         ];
         this.accounts = this.accounts.filter((a) => a.peer !== peer);
         const additions = (payload.accounts || []).map((a) => ({

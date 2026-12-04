@@ -817,6 +817,9 @@ pub fn run() {
             // 预热 astral-core 的 tokio 运行时（曾在命令线程首次初始化时卡死）
             astral_core::api::simple::preinit_runtime();
             minecraft_lan::init();
+            // 房间协作端口入站放行（提权后防火墙不再弹询问，见 room_social.rs）
+            #[cfg(target_os = "windows")]
+            room_social::ensure_firewall_rules();
 
                 // --selftest：后端全链路自测（构建配置 -> create_server -> 核心启动检查），
                 // 结果写入 %TEMP%\\astral-cmd.log 后自动退出。绕开 UI，用于确定性交付验证。

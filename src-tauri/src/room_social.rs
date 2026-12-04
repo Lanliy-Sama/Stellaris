@@ -14,6 +14,59 @@ const SOCIAL_PORT: u16 = 43879;
 const MAX_MESSAGE: usize = 1024 * 1024;
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36";
 
+/// 房间协作端口的 Windows 防火墙放行（TCP 43879 + UDP 4445）。
+/// 94fac66 起 Stellaris 启动即提权，而提权进程监听端口时 Windows 防火墙
+/// 永不弹出「允许访问」询问，入站按默认策略静默拦截：房员间 presence、
+/// 账号搜索、邀请、一起看、Minecraft 房间互发现会全部失联（成员卡片走
+/// EasyTier 内部状态查询，不经本端口，故不受影响）。启动时应用必然持有
+/// 管理员权限，直接用 netsh 重建程序级入站放行规则；线程内执行避免阻塞
+/// setup，删除后重建保证幂等（exe 路径变化同样生效）。
+#[cfg(target_os = "windows")]
+pub fn ensure_firewall_rules() {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let Ok(exe) = std::env::current_exe() else { return };
+    let exe = exe.to_string_lossy().into_owned();
+    std::thread::spawn(move || {
+        use std::os::windows::process::CommandExt;
+        let run = |args: Vec<String>| {
+            std::process::Command::new("netsh")
+                .args(&args)
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+        };
+        for (name, protocol, port) in [
+            ("Stellaris Room Social", "tcp", "43879"),
+            ("Stellaris LAN Discovery", "udp", "4445"),
+        ] {
+            let _ = run(vec![
+                "advfirewall".into(),
+                "firewall".into(),
+                "delete".into(),
+                "rule".into(),
+                format!("name={name}"),
+            ]);
+            let _ = run(vec![
+                "advfirewall".into(),
+                "firewall".into(),
+                "add".into(),
+                "rule".into(),
+                format!("name={name}"),
+                "dir=in".into(),
+                "action=allow".into(),
+                format!("program={exe}"),
+                format!("protocol={protocol}"),
+                format!("localport={port}"),
+                "enable=yes".into(),
+                "profile=any".into(),
+            ]);
+        }
+        astral_core::api::simple::cmd_log("firewall: 房间协作入站放行规则已更新");
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn ensure_firewall_rules() {}
+
 static ROOM: OnceLock<Mutex<String>> = OnceLock::new();
 static SOCIAL_RUNNING: AtomicBool = AtomicBool::new(false);
 static STREAM_RUNNING: AtomicBool = AtomicBool::new(false);

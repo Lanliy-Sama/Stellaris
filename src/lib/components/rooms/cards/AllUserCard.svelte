@@ -8,6 +8,7 @@
    */
   import Icon from '$lib/components/common/Icon.svelte';
   import { sm } from '$lib/services/ServiceManager.svelte';
+  import { roomSocial } from '$lib/services/RoomSocial.svelte';
   import { snackSuccess } from '$lib/components/common/SnackbarStore.svelte';
   import { writeClipboard } from '$lib/rust/Api.svelte';
   import {
@@ -36,6 +37,11 @@
   const lossCol = $derived(lossColor(player.lossRate ?? 0));
   const nat = $derived(natFullInfo(player.nat));
   const platform = $derived(parsePlatformVersion(player.version));
+  /* Stellaris 版本：本机卡显示本机版本；对端取 presence 交换的成员元数据 */
+  const isLocalCard = $derived(!!player.ipv4 && player.ipv4 === localIpv4);
+  const appVersion = $derived(
+    isLocalCard ? sm.appVersion || '' : (roomSocial.members.find((m) => m.peer === player.ipv4)?.app || '')
+  );
   const hasIp = $derived(!!player.ipv4 && player.ipv4 !== '0.0.0.0');
   const connection = $derived(player.connections?.[0] ?? null);
   const hops = $derived(player.hops || []);
@@ -213,6 +219,13 @@
         <span class="info-label">ET版本:</span>
         <span class="info-value">{platform.number}</span>
       </div>
+      {#if appVersion}
+        <div class="info-row">
+          <Icon name="apps" size={20} color="var(--md-primary)" />
+          <span class="info-label">Stellaris版本:</span>
+          <span class="info-value">{appVersion}</span>
+        </div>
+      {/if}
       <div class="info-row">
         <Icon
           name={nat.icon === 'help_outline' ? 'help' : nat.icon}
