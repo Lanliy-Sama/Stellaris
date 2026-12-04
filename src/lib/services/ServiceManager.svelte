@@ -299,7 +299,7 @@ const SPEED_TEST_URL = 'https://github.com/Lanliy-Sama/Stellaris';
 /* 浏览器预览兜底常量；Tauri 模式下 _initVersion 从应用元数据读真实
  * 构建版本（release.yml 的 version 覆盖会写入 exe），关于卡与更新
  * 检查随之显示正确版本。 */
-const APP_VERSION_FALLBACK = '1.0.0';
+const APP_VERSION_FALLBACK = '1.0.1';
 
 class ServiceManager {
   constructor() {
