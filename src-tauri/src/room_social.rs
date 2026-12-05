@@ -241,7 +241,7 @@ fn udp_listen(app: tauri::AppHandle) -> Result<(), String> {
 
 /// 组播发现监听（239.72.83.82:43880）：不依赖 EasyTier 节点表，加入房间即广播
 /// 存在性，房员 2 秒内互认。与 minecraft_lan 相同的 join_multicast_v4 模式。
-fn discovery_listen(app: tauri::AppHandle) -> Result<(), String> {
+fn discovery_listen(_app: tauri::AppHandle) -> Result<(), String> {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, DISCOVERY_PORT)).map_err(|e| format!("发现端口监听失败: {e}"))?;
     socket.join_multicast_v4(&DISCOVERY_GROUP, &Ipv4Addr::UNSPECIFIED).map_err(|e| format!("加入组播组失败: {e}"))?;
     socket.set_read_timeout(Some(Duration::from_secs(60))).map_err(|e| e.to_string())?;
@@ -281,7 +281,7 @@ fn discovery_announce() {
         }
         if current != last_room {
             astral_core::api::simple::cmd_log("social: 组播公告已启动");
-            last_room = current;
+            last_room = current.clone();
         }
         let payload = json!({
             "instances": instance_id(),
@@ -301,7 +301,7 @@ pub fn room_social_start(room_id: String, app: tauri::AppHandle) -> Result<Value
         return Err("房间标识无效".into());
     }
     let first = !SOCIAL_RUNNING.swap(true, Ordering::SeqCst);
-    *room().lock().unwrap_or_else(|e| e.into_inner()) = room_id;
+    *room().lock().unwrap_or_else(|e| e.into_inner()) = room_id.clone();
     if !first {
         return Ok(json!({ "port": SOCIAL_PORT }));
     }
@@ -361,7 +361,7 @@ pub fn room_social_send(peer: String, message: Value) -> Result<(), String> {
     }
     let ip: IpAddr = peer.parse().map_err(|_| "房员 IP 无效".to_string())?;
     let address = SocketAddr::new(ip, SOCIAL_PORT);
-    let mut data = serde_json::to_vec(&message).map_err(|e| e.to_string())?;
+    let data = serde_json::to_vec(&message).map_err(|e| e.to_string())?;
     if data.len() > MAX_MESSAGE { return Err("消息过大".into()); }
     // 首选 UDP：无连接，presence/聊天类消息零握手开销
     if data.len() <= UDP_SAFE {
