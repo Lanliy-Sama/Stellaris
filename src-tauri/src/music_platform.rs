@@ -2486,7 +2486,9 @@ pub mod lyrics_util {
                 let next = starts.get(i + 1).copied().unwrap_or(t + 2600);
                 let span = (next - t).clamp(700, 6000);
                 let text = line["l"].as_str().unwrap_or_default();
-                // 切成“字/英文单词/标点”：英文整词高亮更自然
+                // 切成“字/英文单词/标点/空格”：英文整词高亮更自然。
+                // 空格必须保留为独立单位——前端逐字 span 渲染时靠它分词，
+                // 否则英文歌词会挤成一团（"hello,world"）。
                 let mut units: Vec<String> = Vec::new();
                 let mut buf = String::new();
                 for ch in text.chars() {
@@ -2495,15 +2497,17 @@ pub mod lyrics_util {
                         buf.push(ch);
                     } else {
                         if !buf.is_empty() { units.push(std::mem::take(&mut buf)); }
-                        if !ch.is_whitespace() { units.push(ch.to_string()); }
+                        units.push(ch.to_string());
                     }
                 }
                 if !buf.is_empty() { units.push(buf); }
                 if units.is_empty() { units.push(text.to_string()); }
-                // 权重：中文字/字母=1，标点=0.45，长英文词按长度略增
+                // 权重：中文字/字母=1，空格=0.35（保留分词但不占唱时），标点=0.45，长英文词按长度略增
                 let weights: Vec<f64> = units.iter().map(|u| {
                     let ch = u.chars().next().unwrap_or(' ');
-                    if u.chars().count() > 1 && ch.is_alphanumeric() {
+                    if u.chars().count() == 1 && ch.is_whitespace() {
+                        0.35
+                    } else if u.chars().count() > 1 && ch.is_alphanumeric() {
                         1.0 + (u.chars().count() - 1) as f64 * 0.18
                     } else if ch.is_alphanumeric() {
                         1.0
