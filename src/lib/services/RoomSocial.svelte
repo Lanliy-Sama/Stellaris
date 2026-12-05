@@ -42,6 +42,7 @@
 
     _roomId = '';
     _nodes = [];
+    _activePeers = []; // Rust 侧 UDP/组播实达的房员地址（room_social_peers）
     _unlisten = null;
     _mediaUnlisten = null;
     _presenceTimer = 0;
@@ -94,6 +95,7 @@
         this.messages = [];
         this.accounts = [];
         this.members = [];
+        this._activePeers = [];
         this.setNodes(nodes);
         clearInterval(this._presenceTimer);
         await this.refreshOwnAccounts();
@@ -101,7 +103,13 @@
         this._presenceTimer = setInterval(async () => {
           await this.refreshOwnAccounts();
           await this.broadcastPresence();
-          const cutoff = Date.now() - 15000;
+          // 混合发现：EasyTier 节点表 + Rust 侧 UDP/组播实达表，任一来源命中即可发
+          try {
+            const result = await invoke('room_social_peers');
+            this._activePeers = Array.isArray(result?.peers) ? result.peers : [];
+          } catch { this._activePeers = []; }
+          this._rebuildPeers();
+          const cutoff = Date.now() - 30000;
           this.accounts = this.accounts.filter((a) => a.lastSeen >= cutoff);
           this.members = this.members.filter((m) => m.lastSeen >= cutoff);
         }, 5000);
@@ -122,6 +130,7 @@
       this.members = [];
       this.ownLanGames = [];
       this.peers = [];
+      this._activePeers = [];
       for (const pending of this._pending.values()) {
         clearTimeout(pending.timer);
         pending.reject(new Error('已离开房间'));
@@ -138,10 +147,18 @@
 
     setNodes(nodes) {
       this._nodes = nodes || [];
+      this._rebuildPeers();
+    }
+
+    /// 广播目标 = EasyTier 节点表 ∪ Rust 侧 UDP/组播实达表（双通道并集）。
+    /// 不再做白名单过滤：收到过消息的地址必然可达，节点表可能滞后但无害
+    /// （向离线地址发送失败会被 Promise.allSettled 吞掉）。
+    _rebuildPeers() {
       const localIps = new Set([this.localIp, sm.networkConfigState.ipv4].filter(Boolean));
-      this.peers = [...new Set(this._nodes
+      const fromNodes = this._nodes
         .filter((n) => n?.ipv4 && n.ipv4 !== '0.0.0.0' && !localIps.has(n.ipv4) && !isServerNode(n))
-        .map((n) => n.ipv4))];
+        .map((n) => n.ipv4);
+      this.peers = [...new Set([...this._activePeers, ...fromNodes])];
     }
 
     on(kind, handler) {
@@ -241,10 +258,22 @@
       const message = event?.message;
       const peer = event?.peer || message?.from || '';
       if (!this.connected || message?.room !== this._roomId) return;
-      if (peer && this.peers.length > 0 && !this.peers.includes(peer)) return;
+      if (peer && peer === this.localIp) return;
+      // 不做 peers 白名单过滤：房间码已校验消息归属，来源 IP 直接登记为房员。
+      // （旧逻辑要求来源已在 EasyTier 节点表里才接受，节点表滞后时把真房员
+      // 全部丢弃——这正是「成员卡有 IP 却认不出人」的主因。）
+      if (peer && !this._activePeers.includes(peer)) {
+        this._activePeers = [...this._activePeers, peer];
+        this._rebuildPeers();
+      }
       if (peer && peer === this.localIp) return;
       const kind = message.kind;
       const payload = message.payload || {};
+      if (kind === 'presence-poke') {
+        // 组播发现命中：对方刚加入或刚看到我们，立即回 presence 让成员上卡
+        this.broadcastPresence(peer).catch(() => {});
+        return;
+      }
       if (kind === 'presence') {
         const now = Date.now();
         const lanGames = (Array.isArray(payload.lanGames) ? payload.lanGames : []).slice(0, 16).map((game) => ({

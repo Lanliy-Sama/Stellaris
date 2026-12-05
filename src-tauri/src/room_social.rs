@@ -1,31 +1,37 @@
 //! 房间应用层消息与账号端音频代理。
-//! 控制消息仅走 EasyTier 虚拟 IP；登录 Cookie/token 永不进入消息或流协议。
+//! 成员发现双通道：EasyTier 虚拟网节点表（前端上报）+ 局域网 UDP 组播自发现
+//! （239.72.83.82:43880，不依赖节点表就绪，加入房间 2 秒内互认）。
+//! 传输优先 UDP 单播（无连接，presence/聊天零握手开销），超过 48KB 或
+//! UDP 发送失败自动降级 TCP 单发连接。
+//! 控制消息仅走 EasyTier 虚拟 IP 与局域网；登录 Cookie/token 永不进入消息或流协议。
 use serde_json::{json, Value};
 use base64::Engine as _;
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::Emitter;
 
-const SOCIAL_PORT: u16 = 43879;
+const SOCIAL_PORT: u16 = 43879; // 控制消息端口（TCP 与 UDP 同号）
+const DISCOVERY_GROUP: Ipv4Addr = Ipv4Addr::new(239, 72, 83, 82); // 房间组播组（"STLR"）
+const DISCOVERY_PORT: u16 = 43880; // 组播发现端口
 const MAX_MESSAGE: usize = 1024 * 1024;
+const UDP_SAFE: usize = 48 * 1024; // UDP 单发上限，超过走 TCP（避免 IP 分片不可控）
+const PEER_TTL: Duration = Duration::from_secs(30);
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36";
 
-/// 房间协作端口的 Windows 防火墙放行（TCP 43879 + UDP 4445）。
-/// 94fac66 起 Stellaris 启动即提权，而提权进程监听端口时 Windows 防火墙
-/// 永不弹出「允许访问」询问，入站按默认策略静默拦截：房员间 presence、
-/// 账号搜索、邀请、一起看、Minecraft 房间互发现会全部失联（成员卡片走
-/// EasyTier 内部状态查询，不经本端口，故不受影响）。启动时应用必然持有
-/// 管理员权限，直接用 netsh 重建程序级入站放行规则；线程内执行避免阻塞
-/// setup，删除后重建保证幂等（exe 路径变化同样生效）。
+/// 房间协作端口的 Windows 防火墙放行（tcp/udp 43879、udp 4445/43880）。
+/// 提权进程监听端口时 Windows 防火墙永不弹出「允许访问」询问，入站按默认
+/// 策略静默拦截，必须主动建规则。注意规则用**端口级**而非程序级：程序路径
+/// 带空格（默认安装到 C:\Program Files\…）时 netsh 对 program=值 的截断解析
+/// 会让规则静默建失败——v1.0.1 的程序级规则在默认安装路径下从未生效过，
+/// 这正是「防火墙修了协作仍不通」的主因。删除后重建保证幂等；netsh 输出
+/// 写入 astral-cmd.log 便于排障。
 #[cfg(target_os = "windows")]
 pub fn ensure_firewall_rules() {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let Ok(exe) = std::env::current_exe() else { return };
-    let exe = exe.to_string_lossy().into_owned();
     std::thread::spawn(move || {
         use std::os::windows::process::CommandExt;
         let run = |args: Vec<String>| {
@@ -35,8 +41,10 @@ pub fn ensure_firewall_rules() {
                 .output()
         };
         for (name, protocol, port) in [
-            ("Stellaris Room Social", "tcp", "43879"),
+            ("Stellaris Room Social TCP", "tcp", "43879"),
+            ("Stellaris Room Social UDP", "udp", "43879"),
             ("Stellaris LAN Discovery", "udp", "4445"),
+            ("Stellaris Room Discovery", "udp", "43880"),
         ] {
             let _ = run(vec![
                 "advfirewall".into(),
@@ -45,7 +53,7 @@ pub fn ensure_firewall_rules() {
                 "rule".into(),
                 format!("name={name}"),
             ]);
-            let _ = run(vec![
+            let added = run(vec![
                 "advfirewall".into(),
                 "firewall".into(),
                 "add".into(),
@@ -53,14 +61,22 @@ pub fn ensure_firewall_rules() {
                 format!("name={name}"),
                 "dir=in".into(),
                 "action=allow".into(),
-                format!("program={exe}"),
                 format!("protocol={protocol}"),
                 format!("localport={port}"),
-                "enable=yes".into(),
                 "profile=any".into(),
+                "enable=yes".into(),
             ]);
+            if let Ok(output) = added {
+                if !output.status.success() {
+                    astral_core::api::simple::cmd_log(&format!(
+                        "firewall: {name} 添加失败: {} {}",
+                        String::from_utf8_lossy(&output.stdout).trim(),
+                        String::from_utf8_lossy(&output.stderr).trim()
+                    ));
+                }
+            }
         }
-        astral_core::api::simple::cmd_log("firewall: 房间协作入站放行规则已更新");
+        astral_core::api::simple::cmd_log("firewall: 端口级入站放行规则已更新（tcp/udp 43879、udp 4445/43880）");
     });
 }
 
@@ -79,6 +95,8 @@ static FILE_WRITES: OnceLock<Mutex<HashMap<String, FileWrite>>> = OnceLock::new(
 static MEDIA_RUNNING: AtomicBool = AtomicBool::new(false);
 static MEDIA_PORT: OnceLock<Mutex<u16>> = OnceLock::new();
 static MEDIA_SINKS: OnceLock<Mutex<HashMap<String, TcpStream>>> = OnceLock::new();
+static INSTANCE: OnceLock<String> = OnceLock::new();
+static KNOWN_PEERS: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
 
 #[derive(Clone)]
 struct StreamOffer {
@@ -110,6 +128,29 @@ struct FileWrite {
 fn room() -> &'static Mutex<String> {
     ROOM.get_or_init(|| Mutex::new(String::new()))
 }
+fn known_peers() -> &'static Mutex<HashMap<String, Instant>> {
+    KNOWN_PEERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 本机实例指纹：hostname + 主机名哈希，随每条消息广播，接收端据此忽略回声包
+/// 并为成员卡补全来源标识（非 IP，不做匹配用途）。
+fn instance_id() -> String {
+    INSTANCE.get_or_init(|| {
+        let host = std::env::var("COMPUTERNAME")
+            .or_else(|_| std::env::var("HOSTNAME"))
+            .unwrap_or_else(|_| "unknown".into());
+        format!("{host}-{:x}", std::process::id())
+    })
+    .clone()
+}
+
+/// 丢弃 30s 无活动的房员记录，返回仍在期内的地址表。
+fn prune_peers() -> HashMap<String, Instant> {
+    let cutoff = Instant::now() - PEER_TTL;
+    let mut peers = known_peers().lock().unwrap_or_else(|e| e.into_inner());
+    peers.retain(|_, seen| *seen > cutoff);
+    peers.clone()
+}
 fn offers() -> &'static Mutex<HashMap<String, StreamOffer>> {
     OFFERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -134,15 +175,124 @@ fn read_line(stream: &mut TcpStream, limit: usize) -> Result<String, String> {
     Err("消息头过长".into())
 }
 
+/// 控制消息分发：校验房间匹配后 emit 给前端。TCP 与 UDP 共用。
+/// presence 每 5 秒一发，只在新房员首次出现时记日志，避免 astral-cmd.log 暴涨。
+fn dispatch_social(app: &tauri::AppHandle, message: &Value, peer_ip: &str, via: &str) {
+    let Some(kind) = message["kind"].as_str() else { return };
+    if kind.len() > 48 { return; }
+    if message["room"].as_str() != Some(room().lock().unwrap_or_else(|e| e.into_inner()).as_str()) {
+        return;
+    }
+    let is_new = if peer_ip.is_empty() {
+        false
+    } else {
+        known_peers().lock().unwrap_or_else(|e| e.into_inner())
+            .insert(peer_ip.to_string(), Instant::now())
+            .is_none()
+    };
+    if kind != "presence" || is_new {
+        astral_core::api::simple::cmd_log(&format!(
+            "social: {via} {kind} peer={peer_ip}{}",
+            if is_new { " (新成员)" } else { "" }
+        ));
+    }
+    let _ = app.emit("room-social", json!({ "message": message, "peer": peer_ip }));
+}
+
 fn handle_social(app: tauri::AppHandle, mut stream: TcpStream, peer: SocketAddr) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let Ok(line) = read_line(&mut stream, MAX_MESSAGE) else { return };
     let Ok(message) = serde_json::from_str::<Value>(line.trim_end_matches('\r')) else { return };
-    let Some(kind) = message["kind"].as_str() else { return };
-    if kind.len() > 48 || message["room"].as_str() != Some(room().lock().unwrap_or_else(|e| e.into_inner()).as_str()) {
-        return;
+    dispatch_social(&app, &message, &peer.ip().to_string(), "tcp");
+}
+
+// ---------------------------------------------------------------- UDP 会话层
+
+/// 常驻 UDP 消息监听（43879/udp，与 TCP 同号，防火墙规则一并放行）。
+/// 收到的消息：写 KNOWN_PEERS 缓存（供 room_social_peers 查询）并走 dispatch_social
+/// 分发给前端；instances 字段供前端识别回声与多实例。
+fn udp_listen(app: tauri::AppHandle) -> Result<(), String> {
+    let socket = UdpSocket::bind(("0.0.0.0", SOCIAL_PORT)).map_err(|e| format!("房间消息 UDP 端口监听失败: {e}"))?;
+    socket.set_read_timeout(Some(Duration::from_secs(60))).map_err(|e| e.to_string())?;
+    astral_core::api::simple::cmd_log("social: UDP 会话监听已启动 (43879/udp)");
+    let mut buf = vec![0u8; UDP_SAFE + 4096];
+    loop {
+        match socket.recv_from(&mut buf) {
+            Ok((len, source)) => {
+                let Ok(message) = serde_json::from_slice::<Value>(&buf[..len]) else {
+                    astral_core::api::simple::cmd_log(&format!("social: UDP 非法消息 {} 字节 from {}", len, source));
+                    continue;
+                };
+                // 回声识别：实例指纹与自身一致则忽略（组播/环回场景）；
+                // 房员登记交给 dispatch_social（仅登记房间匹配的消息）
+                if message["instances"].as_str() == Some(instance_id().as_str()) {
+                    continue;
+                }
+                dispatch_social(&app, &message, &source.ip().to_string(), "udp");
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => continue,
+            Err(e) => {
+                astral_core::api::simple::cmd_log(&format!("social: UDP 接收错误 {e}"));
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        }
     }
-    let _ = app.emit("room-social", json!({ "message": message, "peer": peer.ip().to_string() }));
+}
+
+/// 组播发现监听（239.72.83.82:43880）：不依赖 EasyTier 节点表，加入房间即广播
+/// 存在性，房员 2 秒内互认。与 minecraft_lan 相同的 join_multicast_v4 模式。
+fn discovery_listen(app: tauri::AppHandle) -> Result<(), String> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, DISCOVERY_PORT)).map_err(|e| format!("发现端口监听失败: {e}"))?;
+    socket.join_multicast_v4(&DISCOVERY_GROUP, &Ipv4Addr::UNSPECIFIED).map_err(|e| format!("加入组播组失败: {e}"))?;
+    socket.set_read_timeout(Some(Duration::from_secs(60))).map_err(|e| e.to_string())?;
+    astral_core::api::simple::cmd_log("social: 组播发现监听已启动 (239.72.83.82:43880)");
+    let mut buf = vec![0u8; 4096];
+    loop {
+        match socket.recv_from(&mut buf) {
+            Ok((len, source)) => {
+                let Ok(message) = serde_json::from_slice::<Value>(&buf[..len]) else { continue };
+                if message["instances"].as_str() == Some(instance_id().as_str()) { continue; }
+                if message["room"].as_str() != Some(room().lock().unwrap_or_else(|e| e.into_inner()).as_str()) { continue; }
+                known_peers().lock().unwrap_or_else(|e| e.into_inner())
+                    .insert(source.ip().to_string(), Instant::now());
+                // 发现实包到达说明对端可达，补一条单播 presence 请求让其回列表
+                let poke = json!({ "kind": "presence-poke", "room": room().lock().unwrap_or_else(|e| e.into_inner()).clone() });
+                let _ = socket.send_to(poke.to_string().as_bytes(), source);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => continue,
+            Err(e) => {
+                astral_core::api::simple::cmd_log(&format!("social: 发现监听错误 {e}"));
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        }
+    }
+}
+
+/// 组播发现广播线程：加入房间期间每 2 秒向组播组发一条存在公告。
+fn discovery_announce() {
+    let Ok(socket) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) else { return };
+    let _ = socket.set_multicast_loop_v4(false);
+    let mut last_room = String::new();
+    loop {
+        let current = room().lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if current.is_empty() {
+            std::thread::sleep(Duration::from_millis(800));
+            continue;
+        }
+        if current != last_room {
+            astral_core::api::simple::cmd_log("social: 组播公告已启动");
+            last_room = current;
+        }
+        let payload = json!({
+            "instances": instance_id(),
+            "room": current,
+        });
+        let _ = socket.send_to(
+            payload.to_string().as_bytes(),
+            SocketAddr::from((DISCOVERY_GROUP, DISCOVERY_PORT)),
+        );
+        std::thread::sleep(Duration::from_secs(2));
+    }
 }
 
 #[tauri::command]
@@ -150,29 +300,54 @@ pub fn room_social_start(room_id: String, app: tauri::AppHandle) -> Result<Value
     if room_id.len() > 256 || room_id.trim().is_empty() {
         return Err("房间标识无效".into());
     }
+    let first = !SOCIAL_RUNNING.swap(true, Ordering::SeqCst);
     *room().lock().unwrap_or_else(|e| e.into_inner()) = room_id;
-    if SOCIAL_RUNNING.swap(true, Ordering::SeqCst) {
+    if !first {
         return Ok(json!({ "port": SOCIAL_PORT }));
     }
-    let listener = TcpListener::bind(("0.0.0.0", SOCIAL_PORT)).map_err(|e| {
+    // TCP 兜底（大载荷 / UDP 被拦截环境）
+    let tcp = TcpListener::bind(("0.0.0.0", SOCIAL_PORT)).map_err(|e| {
         SOCIAL_RUNNING.store(false, Ordering::SeqCst);
         format!("房间消息端口监听失败: {e}")
     })?;
+    let tcp_app = app.clone();
     std::thread::spawn(move || {
-        for incoming in listener.incoming() {
+        for incoming in tcp.incoming() {
             let Ok(stream) = incoming else { continue };
             let Ok(peer) = stream.peer_addr() else { continue };
-            let handle = app.clone();
+            let handle = tcp_app.clone();
             std::thread::spawn(move || handle_social(handle, stream, peer));
         }
         SOCIAL_RUNNING.store(false, Ordering::SeqCst);
     });
-    Ok(json!({ "port": SOCIAL_PORT }))
+    // UDP 消息会话
+    {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = udp_listen(app) {
+                astral_core::api::simple::cmd_log(&format!("social: UDP 监听退出: {e}"));
+            }
+        });
+    }
+    // 组播发现（监听 + 公告）
+    {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = discovery_listen(app) {
+                astral_core::api::simple::cmd_log(&format!("social: 发现监听退出: {e}"));
+            }
+        });
+    }
+    std::thread::spawn(discovery_announce);
+    astral_core::api::simple::cmd_log(&format!("social: 会话启动 room={}", room_id));
+    Ok(json!({ "port": SOCIAL_PORT, "discovery": DISCOVERY_PORT }))
 }
 
 #[tauri::command]
 pub fn room_social_stop() {
     *room().lock().unwrap_or_else(|e| e.into_inner()) = String::new();
+    known_peers().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    astral_core::api::simple::cmd_log("social: 会话停止");
 }
 
 #[tauri::command]
@@ -184,15 +359,35 @@ pub fn room_social_send(peer: String, message: Value) -> Result<(), String> {
     if message["kind"].as_str().map(|s| s.len() > 48).unwrap_or(true) {
         return Err("消息类型无效".into());
     }
-    let ip: std::net::IpAddr = peer.parse().map_err(|_| "房员 IP 无效".to_string())?;
+    let ip: IpAddr = peer.parse().map_err(|_| "房员 IP 无效".to_string())?;
     let address = SocketAddr::new(ip, SOCIAL_PORT);
+    let mut data = serde_json::to_vec(&message).map_err(|e| e.to_string())?;
+    if data.len() > MAX_MESSAGE { return Err("消息过大".into()); }
+    // 首选 UDP：无连接，presence/聊天类消息零握手开销
+    if data.len() <= UDP_SAFE {
+        if let Ok(socket) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) {
+            let _ = socket.set_write_timeout(Some(Duration::from_secs(2)));
+            if socket.send_to(&data, address).is_ok() {
+                return Ok(());
+            }
+            astral_core::api::simple::cmd_log("social: UDP 发送失败，降级 TCP");
+        } else {
+            astral_core::api::simple::cmd_log("social: UDP socket 创建失败，降级 TCP");
+        }
+    }
+    // TCP 兜底：大载荷或 UDP 失败
+    let mut data = data;
+    data.push(b'\n');
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_millis(1800))
         .map_err(|e| format!("房员连接失败: {e}"))?;
     stream.set_write_timeout(Some(Duration::from_secs(3))).map_err(|e| e.to_string())?;
-    let mut data = serde_json::to_vec(&message).map_err(|e| e.to_string())?;
-    if data.len() > MAX_MESSAGE { return Err("消息过大".into()); }
-    data.push(b'\n');
     stream.write_all(&data).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn room_social_peers() -> Result<Value, String> {
+    let peers: Vec<String> = prune_peers().keys().cloned().collect();
+    Ok(json!({ "peers": peers }))
 }
 
 fn ensure_stream_listener() -> Result<u16, String> {

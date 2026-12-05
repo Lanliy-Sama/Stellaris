@@ -37,7 +37,7 @@
       const { invoke } = await import('@tauri-apps/api/core');
       const result = await invoke('optimize_memory');
       const trimmed = Number(result?.trimmed) || 0;
-      snackSuccess(trimmed > 1 ? `已优化 ${trimmed} 个进程的多余内存占用` : '已清理多余内存占用');
+      snackSuccess(trimmed > 1 ? `已为整台电脑优化 ${trimmed} 个进程的多余内存占用` : '已清理多余内存占用');
     } catch (e) {
       snackError('内存优化失败: ' + (e?.message || e));
     } finally {

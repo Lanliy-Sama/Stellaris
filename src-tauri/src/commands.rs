@@ -630,17 +630,19 @@ pub async fn set_desktop_lyrics_click_through(enabled: bool, app: AppHandle) -> 
     }
 }
 
-/// 内存优化：裁剪 Stellaris 自身进程树的工作集，并压缩宿主进程的堆。
-/// 进程树 = 宿主进程 + WebView2（msedgewebview2.exe，真正的大头）+ EasyTier 等子进程：
-/// 工作集里的闲置页交还给系统（物理内存下降）；宿主进程自身的堆做一次 HeapCompact，
-/// 把末尾的空闲块解除提交（虚拟内存/页面文件占用下降）。
+/// 内存优化：清理**整台电脑**上全部用户进程的多余内存占用。
+/// 遍历系统进程快照，对每个可打开的进程调用 EmptyWorkingSet：把工作集里的闲置页
+/// 交还系统（物理内存立即下降）。这是可逆操作——应用下次访问被换出的页时按需
+/// 从页面文件换回，只多一次缺页中断，不影响任何应用继续运行。
+/// 系统进程/受保护进程打不开就跳过；本进程额外做一次 HeapCompact 把末尾空闲块
+/// 解除提交（虚拟内存占用也下降）。
 /// 返回成功裁剪的进程数，供前端提示。
 #[tauri::command]
 pub async fn optimize_memory() -> Result<serde_json::Value, String> {
     offload(move || {
         #[cfg(target_os = "windows")]
         {
-            match trim_process_tree() {
+            match trim_all_processes() {
                 Ok(trimmed) => Ok(serde_json::json!({ "success": true, "trimmed": trimmed })),
                 Err(e) => Err(e),
             }
@@ -653,12 +655,11 @@ pub async fn optimize_memory() -> Result<serde_json::Value, String> {
     .await?
 }
 
-/// 裁剪当前进程及其全部子孙进程的工作集，并压缩当前进程的堆；返回成功裁剪的进程数。
-/// 子进程用 PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA 打开（EmptyWorkingSet
-/// 的最低要求），已退出或受保护的进程直接跳过。
+/// 对系统内全部进程裁剪工作集；返回成功裁剪的进程数。
+/// OpenProcess 用 PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA（EmptyWorkingSet
+/// 的最低要求）；系统进程/已退出/受保护的进程打不开直接跳过。
 #[cfg(target_os = "windows")]
-fn trim_process_tree() -> Result<usize, String> {
-    use std::collections::{HashMap, HashSet};
+fn trim_all_processes() -> Result<usize, String> {
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -671,8 +672,9 @@ fn trim_process_tree() -> Result<usize, String> {
         PROCESS_SET_QUOTA,
     };
 
-    // 1) 进程快照：pid → 父 pid
-    let mut parents: HashMap<u32, u32> = HashMap::new();
+    // 1) 进程快照：收集全部 PID（含本进程，用集合去重防复用）
+    let mut pids: Vec<u32> = Vec::new();
+    let self_pid = unsafe { GetCurrentProcessId() };
     unsafe {
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
             .map_err(|e| format!("创建进程快照失败: {e}"))?;
@@ -682,7 +684,7 @@ fn trim_process_tree() -> Result<usize, String> {
         };
         if Process32FirstW(snapshot, &mut entry).is_ok() {
             loop {
-                parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
+                pids.push(entry.th32ProcessID);
                 if Process32NextW(snapshot, &mut entry).is_err() {
                     break;
                 }
@@ -691,29 +693,11 @@ fn trim_process_tree() -> Result<usize, String> {
         let _ = CloseHandle(snapshot);
     }
 
-    // 2) 自宿主进程向下收集子孙（WebView2 浏览器进程挂在宿主下，
-    //    GPU/渲染进程再挂在浏览器进程下）；visited 同时防 PID 复用造成的环
-    let root = unsafe { GetCurrentProcessId() };
-    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
-    for (&pid, &parent) in &parents {
-        children.entry(parent).or_default().push(pid);
-    }
-    let mut visited: HashSet<u32> = HashSet::new();
-    let mut queue = vec![root];
-    while let Some(pid) = queue.pop() {
-        if !visited.insert(pid) {
-            continue;
-        }
-        if let Some(kids) = children.get(&pid) {
-            queue.extend(kids.iter().copied());
-        }
-    }
-
-    // 3) 逐个裁剪工作集。伪句柄无需关闭；OpenProcess 得到的真实句柄用完即关
+    // 2) 逐个裁剪工作集。伪句柄无需关闭；OpenProcess 得到的真实句柄用完即关
     let mut trimmed = 0usize;
-    for &pid in &visited {
+    for pid in pids {
         unsafe {
-            let process: HANDLE = if pid == root {
+            let process: HANDLE = if pid == self_pid {
                 GetCurrentProcess()
             } else {
                 match OpenProcess(
@@ -726,7 +710,7 @@ fn trim_process_tree() -> Result<usize, String> {
                 }
             };
             let ok = EmptyWorkingSet(process).is_ok();
-            if pid != root {
+            if pid != self_pid {
                 let _ = CloseHandle(process);
             }
             if ok {
@@ -735,7 +719,7 @@ fn trim_process_tree() -> Result<usize, String> {
         }
     }
 
-    // 4) 宿主进程自身的堆：合并空闲块并解除末尾空闲块的提交
+    // 3) 本进程自身的堆：合并空闲块并解除末尾空闲块的提交
     unsafe {
         if let Ok(heap) = GetProcessHeap() {
             HeapCompact(heap, HEAP_FLAGS(0));

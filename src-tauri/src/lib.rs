@@ -779,6 +779,7 @@ pub fn run() {
             room_social::room_social_start,
             room_social::room_social_stop,
             room_social::room_social_send,
+            room_social::room_social_peers,
             room_social::music_stream_offer,
             room_social::local_music_stream_offer,
             room_social::room_file_write_begin,
