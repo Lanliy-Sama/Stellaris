@@ -269,11 +269,6 @@
       if (peer && peer === this.localIp) return;
       const kind = message.kind;
       const payload = message.payload || {};
-      if (kind === 'presence-poke') {
-        // 组播发现命中：对方刚加入或刚看到我们，立即回 presence 让成员上卡
-        this.broadcastPresence(peer).catch(() => {});
-        return;
-      }
       if (kind === 'presence') {
         const now = Date.now();
         const lanGames = (Array.isArray(payload.lanGames) ? payload.lanGames : []).slice(0, 16).map((game) => ({
