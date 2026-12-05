@@ -831,7 +831,7 @@ pub fn run() {
                         std::thread::sleep(std::time::Duration::from_secs(2));
                         let flag = simple::FlagsC {
                             default_protocol: "tcp".into(),
-                            dev_name: "astral".into(),
+                            dev_name: "stellaris".into(),
                             enable_encryption: true,
                             enable_ipv6: false,
                             mtu: 1420,

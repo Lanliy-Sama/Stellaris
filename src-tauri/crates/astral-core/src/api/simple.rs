@@ -578,7 +578,7 @@ pub fn create_server(
         // Set flags more efficiently by directly mapping from input
         let mut flags = cfg.get_flags();
         flags.default_protocol = flag.default_protocol;
-        flags.dev_name = "astral".to_string();
+        flags.dev_name = "stellaris".to_string();
         flags.enable_encryption = flag.enable_encryption;
         // 前端「启用加密」显式映射为 ET 内核 XOR；是否启用仍由上一行控制。
         flags.encryption_algorithm = "xor".to_string();
