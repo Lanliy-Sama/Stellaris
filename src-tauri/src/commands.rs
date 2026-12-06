@@ -730,33 +730,10 @@ fn trim_all_processes() -> Result<usize, String> {
 
 #[tauri::command]
 pub fn open_external(url: String) -> Result<(), String> {
-    open_url_fallback(&url)
-}
-
-fn open_url_fallback(url: &str) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        silent_command("cmd", &["/C", "start", "", url])
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(url)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(url)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
+    // 统一走 tauri-plugin-opener（前端 Api.svelte 同样以插件为首选、本命令兜底）：
+    // Windows 下 `cmd /C start` 会把 URL 中的 & 当作命令分隔符截断，
+    // 对带空格/中文的路径也不可靠；插件直接调用系统关联程序打开。
+    tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
 /* ==================== Android VPN ==================== */

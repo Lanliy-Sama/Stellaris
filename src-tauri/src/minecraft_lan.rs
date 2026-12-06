@@ -25,6 +25,11 @@ pub struct LanGame {
 }
 
 pub fn init() {
+    // Android 不监听局域网组播：移动端没有“发现同一网络 Java 版开局”的入口，
+    // 且部分 ROM 需持有 MulticastLock 才能 join 组播，失败只会反复刷日志。
+    if cfg!(target_os = "android") {
+        return;
+    }
     std::thread::spawn(|| {
         if let Err(error) = listen() {
             astral_core::api::simple::cmd_log(&format!("minecraft-lan: listener failed: {error}"));

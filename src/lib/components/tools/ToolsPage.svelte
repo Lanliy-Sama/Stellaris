@@ -16,7 +16,9 @@
   let optimizing = $state(false);
 
   /* 魔法墙仅 Windows 提供（WFP 规则） */
-  const showMagicWall = isWindows();
+	const showMagicWall = isWindows();
+	/* 内存优化依赖 Win32 工作集 API（EnumProcesses / EmptyWorkingSet），仅 Windows 提供 */
+	const showMemoryOptimize = isWindows();
 
   function go(target) {
     return () => pushPage(target);
@@ -131,9 +133,10 @@
       </div>
     </div>
 
-    <!-- 内存优化：释放物理内存与虚拟内存（页面文件）中的闲置工作集 -->
-    <div
-      class="md-card tool-card"
+	{#if showMemoryOptimize}
+	<!-- 内存优化：释放物理内存与虚拟内存（页面文件）中的闲置工作集 -->
+	<div
+		class="md-card tool-card"
       role="button"
       tabindex="0"
       aria-disabled={optimizing}
@@ -154,10 +157,11 @@
           >
         </span>
         <span class="tile-trailing">
-          <Icon name={optimizing ? 'progress_activity' : 'cleaning_services'} color="var(--md-on-surface-variant)" />
-        </span>
-      </div>
-    </div>
+			<Icon name={optimizing ? 'progress_activity' : 'cleaning_services'} color="var(--md-on-surface-variant)" />
+		</span>
+	</div>
+</div>
+	{/if}
 
     <div
       class="md-title-medium section-title"

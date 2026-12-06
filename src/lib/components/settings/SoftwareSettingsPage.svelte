@@ -11,7 +11,7 @@
   import Icon from '$lib/components/common/Icon.svelte';
   import { sm } from '$lib/services/ServiceManager.svelte';
   import { t } from '$lib/i18n/I18n.svelte';
-  import { isAndroid } from '$lib/utils/Platform.svelte';
+  import { isDesktopPlatform } from '$lib/utils/Platform.svelte';
 
   const retryOptions = [1, 2, 3, 5, 10].map((n) => ({ value: n, label: `${n} 次` }));
 
@@ -272,7 +272,7 @@
       </div>
       <div class="md-divider"></div>
 
-      {#if !isAndroid()}
+      {#if isDesktopPlatform()}
         <div
           class="md-switch-list-tile"
           onclick={(e) => switchTileClick(e, sm.windowState.closeMinimize, sm.updateCloseMinimize)}

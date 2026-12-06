@@ -17,7 +17,7 @@
     bgApplyVolume,
     syncBgmSmtc,
   } from '$lib/services/BgmPlayer.svelte';
-  import { isTauri, isAndroid } from '$lib/utils/Platform.svelte';
+  import { isTauri, isDesktopPlatform } from '$lib/utils/Platform.svelte';
   import { onMount, untrack } from 'svelte';
   import { t } from '$lib/i18n/I18n.svelte';
 
@@ -452,13 +452,15 @@
         </div>
       </div>
       <div class="md-divider"></div>
-      <div class="md-switch-list-tile no-cursor">
-        <div class="tile-content">
-          <div class="tile-title">{t('smtc')}</div>
-          <div class="tile-subtitle">{t('smtc_desc')}</div>
-        </div>
-        <Switch value={sm.bgmState.smtcEnabled} onChange={toggleSmtc} />
-      </div>
+	{#if isDesktopPlatform()}
+	<div class="md-switch-list-tile no-cursor">
+		<div class="tile-content">
+			<div class="tile-title">{t('smtc')}</div>
+			<div class="tile-subtitle">{t('smtc_desc')}</div>
+		</div>
+		<Switch value={sm.bgmState.smtcEnabled} onChange={toggleSmtc} />
+	</div>
+	{/if}
       <div class="md-switch-list-tile no-cursor">
         <div class="tile-content">
           <div class="tile-title">{t('lyric_island')}</div>
@@ -466,7 +468,7 @@
         </div>
         <Switch value={sm.bgmState.lyricCapsuleEnabled} onChange={(value) => sm.updateLyricCapsuleEnabled(value)} />
       </div>
-      {#if sm.appSettingsState.experimentalFeatures && !isAndroid()}
+      {#if sm.appSettingsState.experimentalFeatures && isDesktopPlatform()}
         <div class="md-switch-list-tile no-cursor">
           <div class="tile-content">
             <div class="tile-title">{t('desktop_lyrics')}</div>
@@ -493,7 +495,7 @@
           </small>
         </div>
       {/if}
-      {#if sm.appSettingsState.experimentalFeatures && !isAndroid()}
+      {#if sm.appSettingsState.experimentalFeatures && isDesktopPlatform()}
         <div class="lyrics-color-setting">
           <label>
             <span>{t('lyrics_primary_color')}</span>

@@ -654,6 +654,25 @@ fn enforce_single_instance() {
     }
 }
 
+/// Android：把一条错误文本写入 logcat（tag: Stellaris）。桌面端无此函数。
+#[cfg(target_os = "android")]
+fn logcat_error(message: &str) {
+    #[link(name = "log")]
+    extern "C" {
+        fn __android_log_write(
+            prio: i32,
+            tag: *const std::os::raw::c_char,
+            text: *const std::os::raw::c_char,
+        ) -> i32;
+    }
+    let tag = b"Stellaris\0";
+    if let Ok(text) = std::ffi::CString::new(message.replace('\0', " ")) {
+        unsafe {
+            __android_log_write(6, tag.as_ptr() as *const _, text.as_ptr());
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Windows 下创建 Wintun TUN 适配器必须管理员权限。安装器虽以管理员
@@ -796,24 +815,31 @@ pub fn run() {
         .setup(|app| {
             // SteamHelper 式崩溃快速恢复：前端 5s 心跳，停跳 30s 弹原生恢复窗
             recovery::start_watchdog(app.handle().clone());
-            // panic 钩子：release GUI 无 stderr，panic 信息落 %TEMP%\astral-panic.log。
-            // panic = "abort" 时 hook 先于进程终止执行，任何崩溃现场必留痕。
-            {
-                let default_hook = std::panic::take_hook();
-                std::panic::set_hook(std::boxed::Box::new(move |info| {
-                    let path = std::env::temp_dir().join("astral-panic.log");
-                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-                        use std::io::Write as _;
-                        let _ = writeln!(
-                            f,
-                            "[{:?}] {}",
-                            std::time::SystemTime::now(),
-                            info.to_string().replace('\n', " | ")
-                        );
-                    }
-                    default_hook(info);
-                }));
-            }
+			// panic 钩子：release GUI 无 stderr，panic 信息落应用数据目录 astral-panic.log
+			// （Android 的 temp_dir 不可写，必须用应用数据目录），并同步写入 logcat。
+			// panic = "abort" 时 hook 先于进程终止执行，任何崩溃现场必留痕。
+			{
+				let panic_dir = data_root(app.handle());
+				let default_hook = std::panic::take_hook();
+				std::panic::set_hook(std::boxed::Box::new(move |info| {
+					let line = format!(
+						"[{:?}] {}",
+						std::time::SystemTime::now(),
+						info.to_string().replace('\n', " | ")
+					);
+					if let Ok(mut f) = std::fs::OpenOptions::new()
+						.create(true)
+						.append(true)
+						.open(panic_dir.join("astral-panic.log"))
+					{
+						use std::io::Write as _;
+						let _ = writeln!(f, "{line}");
+					}
+					#[cfg(target_os = "android")]
+					logcat_error(&line);
+					default_hook(info);
+				}));
+			}
 
             // 预热 astral-core 的 tokio 运行时（曾在命令线程首次初始化时卡死）
             astral_core::api::simple::preinit_runtime();
@@ -893,9 +919,13 @@ pub fn run() {
                 }
             }
 
-            // 系统托盘（对应原版 tray_manager：显示主界面 / 隐藏托盘 / 退出）
-            #[cfg(desktop)]
-            setup_tray(app)?;
+			// 系统托盘（对应原版 tray_manager：显示主界面 / 隐藏托盘 / 退出）。
+			// Linux 无托盘守护进程（部分 WM / 容器环境）时创建会失败：
+			// 记录后继续启动，托盘只是辅助入口，不能让整个应用起不来。
+			#[cfg(desktop)]
+			if let Err(error) = setup_tray(app) {
+				astral_core::api::simple::cmd_log(&format!("托盘初始化失败（忽略，继续启动）: {error}"));
+			}
 
             // 单实例唤醒线程：第二实例 SetEvent → 显示+聚焦主窗口
             #[cfg(target_os = "windows")]

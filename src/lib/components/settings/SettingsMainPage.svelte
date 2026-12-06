@@ -7,7 +7,7 @@
   import Icon from '$lib/components/common/Icon.svelte';
   import { t } from '$lib/i18n/I18n.svelte';
   import { pushPage } from '$lib/router/PageRouter.svelte';
-  import { isAndroid } from '$lib/utils/Platform.svelte';
+  import { isAndroid, isDesktopPlatform } from '$lib/utils/Platform.svelte';
   import ListenListPage from './ListenListPage.svelte';
   import VpnSegmentPage from './VpnSegmentPage.svelte';
   import NetworkSettingsPage from './NetworkSettingsPage.svelte';
@@ -67,7 +67,7 @@
   <!-- 通用设置分组 -->
   <div class="section-header">通用设置</div>
 
-  {#if !isAndroid()}
+  {#if isDesktopPlatform()}
     <div class="md-card entry-card">
       <div class="md-list-tile two-line" onclick={() => pushPage(StartupPage)}>
         <span class="tile-leading">

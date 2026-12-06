@@ -1,6 +1,6 @@
 [package]
 name = "astral"
-version = "1.0.2"
+version = "1.0.3"
 description = "Stellaris - 基于 EasyTier 的跨平台 P2P 网络应用（Tauri + Svelte 5 版）"
 authors = ["Stellaris"]
 edition = "2021"
