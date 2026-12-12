@@ -217,6 +217,7 @@ function parseBinaryXml(buf) {
   const stringAt = (index) =>
     index === 0xffffffff ? null : (strings[index] ?? `#string:${index}`);
   const elements = [];
+  let depth = 0;
   let position = u16(2);
   const end = Math.min(buf.length, u32(4));
   while (position + 8 <= end) {
@@ -269,9 +270,14 @@ function parseBinaryXml(buf) {
               : dataType === 0x12
                 ? Boolean(data)
                 : data;
-        attributes[stringAt(u32(attribute + 4))] = value;
+        /* 属性名在字符串池里不带前缀（命名空间另存），这里补回 android: 便于阅读 */
+        attributes[stringAt(u32(attribute)) ? `android:${stringAt(u32(attribute + 4))}` : stringAt(u32(attribute + 4))] = value;
       }
-      elements.push({ name: stringAt(u32(ext + 4)), attributes });
+      elements.push({ name: stringAt(u32(ext + 4)), attributes, depth });
+      depth++;
+    } else if (type === 0x0103) {
+      /* RES_XML_END_ELEMENT_TYPE */
+      depth--;
     }
     position += size;
   }
@@ -314,7 +320,7 @@ for (const [file, label] of names) {
     const attrs = Object.entries(element.attributes)
       .map(([key, value]) => `${key}=${typeof value === 'string' && value.startsWith('@') ? value : JSON.stringify(value)}`)
       .join(' ');
-    console.log(`  <${element.name}${attrs ? ` ${attrs}` : ''}>`);
+    console.log(`${'  '.repeat(1 + element.depth)}<${element.name}${attrs ? ` ${attrs}` : ''}>`);
   }
   brandChecks.push({ label, elements });
 }
@@ -323,15 +329,28 @@ for (const [file, label] of names) {
  * Tauri 模板默认图标是青 + 黄双色的 Tauri logo，且没有自适应图标分层 —— 两者都会在这里被拦下。 */
 if (assertBrand) {
   const failures = [];
-  const adaptiveIcon = brandChecks
+  const flat = brandChecks
     .filter((c) => /mipmap\/ic_launcher \(/.test(c.label) && c.elements)
-    .flatMap((c) => c.elements)
-    .find((element) => element.name === 'adaptive-icon');
-  if (!adaptiveIcon) {
+    .flatMap((c) => c.elements);
+  const adaptiveIndex = flat.findIndex((element) => element.name === 'adaptive-icon');
+  /* 各层的资源引用：既认 Tauri 生成的子元素写法 <background android:drawable="…"/>，
+   * 也认属性写法 <adaptive-icon android:background="…"/> */
+  const layers = new Map();
+  if (adaptiveIndex >= 0) {
+    const root = flat[adaptiveIndex];
+    for (const [name, value] of Object.entries(root.attributes)) {
+      if (typeof value === 'string') layers.set(name.replace(/^android:/, ''), value);
+    }
+    for (const element of flat.slice(adaptiveIndex + 1)) {
+      if (element.depth !== root.depth + 1) break;
+      layers.set(element.name, element.attributes['android:drawable'] ?? Object.values(element.attributes)[0]);
+    }
+  }
+  if (adaptiveIndex < 0) {
     failures.push('缺少 mipmap-anydpi-v26/ic_launcher.xml 里的 <adaptive-icon>：Android 8+ 只会显示旧版位图');
   } else {
     for (const layer of ['foreground', 'background']) {
-      const value = adaptiveIcon.attributes[layer];
+      const value = layers.get(layer);
       if (value !== `@mipmap/ic_launcher_${layer}`) {
         failures.push(`自适应图标 ${layer} 层 = ${value}（应为 @mipmap/ic_launcher_${layer}）`);
       }
