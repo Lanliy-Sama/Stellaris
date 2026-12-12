@@ -792,7 +792,7 @@ pub fn vpn_start(_app: AppHandle, _options: Value) -> Result<Value, String> {
 #[cfg(target_os = "android")]
 #[tauri::command]
 pub async fn vpn_stop(app: AppHandle) -> Result<(), String> {
-    vpn_call(move || app.vpnservice().stop_vpn())
+    vpn_call(move || app.vpnservice().stop_vpn().map(|_| ()))
         .await
         .map_err(|e| format!("VPN 任务调度失败: {e}"))?
 }
