@@ -166,7 +166,7 @@ jobs:
 
       - name: 🔍 APK 体检（ABI / 清单 / 启动器图标）
         run: |
-          set -e
+          set -eo pipefail
           APK="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n1)"
           BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)"
           {
@@ -220,13 +220,20 @@ jobs:
           "$ADB" install -r "$RUNNER_TEMP/smoke.apk"
           "$ADB" logcat -c
           "$ADB" shell am start -W -n "$APP_ID/.MainActivity"
-          sleep 30
+          sleep 10
+          "$ADB" exec-out screencap -p > "$RUNNER_TEMP/app-10s.png"
+          sleep 20
           PID="$("$ADB" shell pidof "$APP_ID" | tr -d '\r')"
           ALIVE_30=$([ -n "$PID" ] && echo yes || echo no)
           sleep 20
           PID2="$("$ADB" shell pidof "$APP_ID" | tr -d '\r')"
           ALIVE_50=$([ -n "$PID2" ] && echo yes || echo no)
           "$ADB" exec-out screencap -p > "$RUNNER_TEMP/app.png"
+          "$ADB" logcat -d -v threadtime > "$RUNNER_TEMP/logcat.txt"
+          # 把应用切回前台再截一张：确认界面真的渲染出来（而不只是进程活着）
+          "$ADB" shell am start -n "$APP_ID/.MainActivity" > /dev/null 2>&1
+          sleep 3
+          "$ADB" exec-out screencap -p > "$RUNNER_TEMP/app-resumed.png"
           "$ADB" logcat -d -v threadtime > "$RUNNER_TEMP/logcat.txt"
           "$ADB" shell am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d "package:$APP_ID" > /dev/null 2>&1
           sleep 4
@@ -244,7 +251,7 @@ jobs:
             echo "启动后 50s 存活: $ALIVE_50 (pid=$PID2)"
             "$ADB" shell dumpsys activity activities 2>/dev/null | grep -E "ResumedActivity" | head -n 4
             echo "== 进程日志（Rust panic / JVM 崩溃 / native tombstone / WebView 控制台）=="
-            grep -nE "Stellaris|RustStdoutStderr|FATAL|Fatal signal|SIGSEGV|SIGILL|SIGABRT|SIGBUS|panicked|UnsatisfiedLink|ClassNotFound|CONSOLE|astral_lib|backtrace|#[0-9]+ pc |has died" \
+            grep -nE "Stellaris|RustStdoutStderr|FATAL|Fatal signal|SIGSEGV|SIGILL|SIGABRT|SIGBUS|panicked|UnsatisfiedLink|ClassNotFound|NoSuchMethod|CONSOLE|astral_lib|backtrace|#[0-9]+ pc |has died|AndroidRuntime|E chromium|cr_|WebViewFactory" \
               "$RUNNER_TEMP/logcat.txt" | tail -n 140
             echo "== 环境信息 =="
             cat "$RUNNER_TEMP/env-report.txt" || true
@@ -270,7 +277,9 @@ jobs:
             ${{ runner.temp }}/env-report.txt
             ${{ runner.temp }}/summary.txt
             ${{ runner.temp }}/apk-report.txt
+            ${{ runner.temp }}/app-10s.png
             ${{ runner.temp }}/app.png
+            ${{ runner.temp }}/app-resumed.png
             ${{ runner.temp }}/appinfo.png
             ${{ runner.temp }}/launcher.png
           if-no-files-found: warn

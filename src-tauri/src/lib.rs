@@ -741,11 +741,10 @@ pub fn run() {
     #[cfg(target_os = "windows")]
     enforce_single_instance();
 
-    let builder = tauri::Builder::default();
-
-    // v3 桌面端必须显式选择运行时（mobile 由 mobile_entry_point 注册）
-    #[cfg(desktop)]
-    let builder = builder.runtime(tauri_runtime_wry::Wry::default());
+    // Tauri 3 的运行时必须显式选择：Builder::default() 是类型擦除的 DynRuntime，
+    // 不选则 build 阶段直接返回 RuntimeNotConfigured（panic = abort → 闪退）。
+    // 桌面与 Android 一律如此：mobile_entry_point 只生成 JNI 绑定，不会代选运行时。
+    let builder = tauri::Builder::default().runtime(tauri_runtime_wry::Wry::default());
 
     builder
         .plugin(tauri_plugin_sql::Builder::default().build())
@@ -1013,5 +1012,16 @@ pub fn run() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("Stellaris 启动失败");
+        .unwrap_or_else(|error| {
+            // 启动失败不能静默退出：现场写进 panic 日志（下次启动经 last_crash_report
+            // 回传到日志页），Android 上再打一行 logcat 便于 adb 排查。
+            let message = format!("Stellaris 启动失败: {error}");
+            #[cfg(target_os = "android")]
+            logcat_error(&message);
+            if let Some(app) = PANIC_APP.get() {
+                let _ = std::fs::write(data_root(app).join("astral-panic.log"), format!("{message}\n"));
+            }
+            eprintln!("{message}");
+            std::process::exit(1);
+        });
 }

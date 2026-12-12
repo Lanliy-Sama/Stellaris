@@ -29,9 +29,10 @@ uuid = { version = "1.0", features = ["v4"] }
 # 网络核心：直接复用原 Flutter 版的 rust/ crate（已移除 flutter_rust_bridge 绑定）
 astral-core = { path = "crates/astral-core" }
 
-# v3 起 tauri 不再传递依赖 tauri-runtime-wry：
-# - Android 的 mobile_entry_point 宏仍展开为 ::tauri_runtime_wry::android_binding!
-# - 桌面端需显式 .runtime(tauri_runtime_wry::Wry::default())
+# v3 起 tauri 不再传递依赖 tauri-runtime-wry，且 Builder::default() 不带任何运行时：
+# - 所有平台（含 Android）都必须显式 .runtime(tauri_runtime_wry::Wry::default())，
+#   否则 build 直接返回 RuntimeNotConfigured（panic = abort → 表现为打开即闪退）
+# - Android 的 mobile_entry_point 宏只展开为 ::tauri_runtime_wry::android_binding!（JNI 绑定），不会代选运行时
 tauri-runtime-wry = "3.0.0-alpha.6"
 
 # Android VpnService 桥接（其他平台为返回「不支持」的空实现）

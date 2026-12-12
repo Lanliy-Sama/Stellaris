@@ -188,19 +188,94 @@ function grid(img, cols = 10) {
 }
 
 // 混淆后的资源名（res/3H.png）→ 资源名 + 限定符：解析 aapt2 dump resources
+// 同时记录 资源 ID → 资源名，供二进制 XML 里的数字引用解析
 const names = new Map();
+const resourceIds = new Map();
 if (aapt2) {
   const dump = sh([aapt2, 'dump', 'resources', apk]).toString('utf8');
   let current = '';
   for (const line of dump.split(/\r?\n/)) {
-    const res = /resource 0x[0-9a-f]+ (\S+)/.exec(line);
+    const res = /resource 0x([0-9a-f]+) (\S+)/.exec(line);
     if (res) {
-      current = res[1];
+      current = res[2];
+      resourceIds.set(Number.parseInt(res[1], 16), current);
       continue;
     }
     const f = /\((\S+)\) \(file\) (res\/\S+)/.exec(line);
     if (f && current) names.set(f[2], `${current} (${f[1]})`);
   }
+}
+
+/**
+ * 二进制 XML（AXML）解析：APK 里的 XML 都是编译后的二进制，资源引用只存数字 ID。
+ * 这里只取元素名与属性，引用按 aapt2 的资源表还原成 @type/name。
+ */
+function parseBinaryXml(buf) {
+  const u16 = (offset) => buf.readUInt16LE(offset);
+  const u32 = (offset) => buf.readUInt32LE(offset);
+  let strings = [];
+  const stringAt = (index) =>
+    index === 0xffffffff ? null : (strings[index] ?? `#string:${index}`);
+  const elements = [];
+  let position = u16(2);
+  const end = Math.min(buf.length, u32(4));
+  while (position + 8 <= end) {
+    const type = u16(position);
+    const headerSize = u16(position + 2);
+    const size = u32(position + 4);
+    if (size < 8) break;
+    if (type === 0x0001) {
+      /* ResStringPool */
+      const count = u32(position + 8);
+      const utf8 = (u32(position + 16) & 0x100) !== 0;
+      const start = position + u32(position + 20);
+      strings = [];
+      for (let i = 0; i < count; i++) {
+        let cursor = start + u32(position + headerSize + i * 4);
+        if (utf8) {
+          const decodeLength = () => {
+            const first = buf[cursor++];
+            return first & 0x80 ? ((first & 0x7f) << 8) | buf[cursor++] : first;
+          };
+          decodeLength(); // 字符数（按码点），字节长度另存
+          const length = decodeLength();
+          strings.push(buf.toString('utf8', cursor, cursor + length));
+        } else {
+          let length = u16(cursor);
+          cursor += 2;
+          if (length & 0x8000) {
+            length = ((length & 0x7fff) << 16) | u16(cursor);
+            cursor += 2;
+          }
+          strings.push(buf.toString('utf16le', cursor, cursor + length * 2));
+        }
+      }
+    } else if (type === 0x0102) {
+      /* RES_XML_START_ELEMENT_TYPE：节点头之后紧跟 attrExt */
+      const ext = position + headerSize;
+      const attributeStart = u16(ext + 8);
+      const attributeSize = u16(ext + 10) || 20;
+      const attributeCount = u16(ext + 12);
+      const attributes = {};
+      for (let i = 0; i < attributeCount; i++) {
+        const attribute = ext + attributeStart + i * attributeSize;
+        const dataType = buf[attribute + 15];
+        const data = u32(attribute + 16);
+        const value =
+          dataType === 0x01
+            ? `@${resourceIds.get(data) ?? `0x${data.toString(16).padStart(8, '0')}`}`
+            : dataType === 0x03
+              ? stringAt(data)
+              : dataType === 0x12
+                ? Boolean(data)
+                : data;
+        attributes[stringAt(u32(attribute + 4))] = value;
+      }
+      elements.push({ name: stringAt(u32(ext + 4)), attributes });
+    }
+    position += size;
+  }
+  return elements;
 }
 
 console.log('--- 启动器图标 ---');
@@ -233,25 +308,37 @@ for (const e of entries) {
 for (const [file, label] of names) {
   if (!/launcher/.test(label) || !file.endsWith('.xml')) continue;
   console.log(`\n${label}  ← ${file}`);
-  const xml = sh(['unzip', '-p', apk, file]).toString('utf8').trim();
-  console.log(xml);
-  brandChecks.push({ label, xml });
+  const xml = sh(['unzip', '-p', apk, file]);
+  const elements = parseBinaryXml(xml);
+  for (const element of elements) {
+    const attrs = Object.entries(element.attributes)
+      .map(([key, value]) => `${key}=${typeof value === 'string' && value.startsWith('@') ? value : JSON.stringify(value)}`)
+      .join(' ');
+    console.log(`  <${element.name}${attrs ? ` ${attrs}` : ''}>`);
+  }
+  brandChecks.push({ label, elements });
 }
 
 /* 品牌断言：Stellaris 图标 = 青→蓝对角渐变（色相 175°~222°）+ 白色节点标。
  * Tauri 模板默认图标是青 + 黄双色的 Tauri logo，且没有自适应图标分层 —— 两者都会在这里被拦下。 */
 if (assertBrand) {
   const failures = [];
-  const adaptive = brandChecks.find((c) => /mipmap\/ic_launcher \(/.test(c.label) && c.xml != null);
-  if (!adaptive) {
-    failures.push('缺少 mipmap-anydpi-v26/ic_launcher.xml（自适应图标）：Android 8+ 只会显示旧版位图');
+  const adaptiveIcon = brandChecks
+    .filter((c) => /mipmap\/ic_launcher \(/.test(c.label) && c.elements)
+    .flatMap((c) => c.elements)
+    .find((element) => element.name === 'adaptive-icon');
+  if (!adaptiveIcon) {
+    failures.push('缺少 mipmap-anydpi-v26/ic_launcher.xml 里的 <adaptive-icon>：Android 8+ 只会显示旧版位图');
   } else {
-    for (const ref of ['@mipmap/ic_launcher_foreground', '@mipmap/ic_launcher_background']) {
-      if (!adaptive.xml.includes(ref)) failures.push(`自适应图标未引用 ${ref}`);
+    for (const layer of ['foreground', 'background']) {
+      const value = adaptiveIcon.attributes[layer];
+      if (value !== `@mipmap/ic_launcher_${layer}`) {
+        failures.push(`自适应图标 ${layer} 层 = ${value}（应为 @mipmap/ic_launcher_${layer}）`);
+      }
     }
   }
   for (const c of brandChecks) {
-    if (c.xml != null || c.error) continue;
+    if (c.elements != null || c.error) continue;
     if (/ic_launcher_foreground|ic_launcher_monochrome/.test(c.label)) {
       if (c.coverage < 0.06 || c.coverage > 0.4) failures.push(`${c.label} 前景覆盖率异常: ${c.coverage.toFixed(2)}`);
       if (Math.min(...c.avg) < 225) failures.push(`${c.label} 前景不是白色节点标: ${hex(...c.avg)}`);
