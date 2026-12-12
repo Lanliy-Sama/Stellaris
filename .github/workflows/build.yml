@@ -21,6 +21,10 @@ on:
     branches:
       - main
       - Tauri3
+    paths-ignore:
+      # 只改冒烟测试工作流自身时不重复触发三平台构建（冒烟工作流有自己的触发规则）
+      - '.github/workflows/android-smoke.yml'
+      - '.github/scripts/apk-inspect.mjs'
 
 concurrency:
   group: build-${{ github.ref }}

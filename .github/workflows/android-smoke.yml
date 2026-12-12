@@ -1,0 +1,233 @@
+name: 🧪 Android 模拟器冒烟测试
+
+# 在 GitHub Actions 的 x86_64 模拟器上真实启动 Release APK 并抓取 logcat，
+# 验证「打开不闪退」与「启动器图标」。本机不部署任何构建环境，全部在 CI 完成。
+#
+# 模拟器 CPU 没有 AVX-512：这里用 RUSTFLAGS 去掉 x86-64-v4 基线
+# （否则必然 SIGILL，属测试环境造成的假阳性）。代码生成后端仍为 Cranelift，
+# 其余与正式构建一致。
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/android-smoke.yml'
+      - '.github/scripts/apk-inspect.mjs'
+      - 'src-tauri/**'
+      - 'vpn-service-plugin/**'
+      - 'app-icon.png'
+
+concurrency:
+  group: android-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ANDROID_API: '34'
+  APP_ID: com.kevin.astral
+
+jobs:
+  smoke:
+    name: android-emulator-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: 🛠️ 检出代码
+        uses: actions/checkout@v4
+
+      - name: 🟢 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: ☕ 安装 JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: ⚡ 打开 KVM 硬件加速
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm || true
+          fi
+          ls -l /dev/kvm || echo "::warning::/dev/kvm 不存在，模拟器无法硬件加速"
+
+      - name: 🤖 安装 NDK / 模拟器 / 系统镜像
+        run: |
+          set -e
+          SDKMANAGER="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -n1)"
+          NDK_VER=27.0.12077973
+          # SDK 目录属主可能是 root：不可写时经 sudo 安装，并保留 PATH / JAVA_HOME
+          sdkmgr() {
+            if [ -w "$ANDROID_HOME" ]; then
+              "$SDKMANAGER" "$@"
+            else
+              sudo env "PATH=$PATH" "JAVA_HOME=$JAVA_HOME" "$SDKMANAGER" "$@"
+            fi
+          }
+          yes | sdkmgr --licenses > /dev/null 2>&1 || true
+          sdkmgr --install "ndk;$NDK_VER" "platform-tools" "emulator" \
+            "system-images;android-${ANDROID_API};google_apis;x86_64" > /dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VER" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VER" >> "$GITHUB_ENV"
+          # kcp-sys 等 C 依赖经 bindgen 生成绑定时需要 NDK sysroot 头文件
+          SYSROOT="$ANDROID_HOME/ndk/$NDK_VER/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          echo "BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=--sysroot=$SYSROOT --target=aarch64-linux-android24" >> "$GITHUB_ENV"
+          echo "BINDGEN_EXTRA_CLANG_ARGS_x86_64_linux_android=--sysroot=$SYSROOT --target=x86_64-linux-android24" >> "$GITHUB_ENV"
+          ls -d "$ANDROID_HOME/emulator" "$ANDROID_HOME/system-images/android-${ANDROID_API}/google_apis/x86_64"
+
+      - name: 🦀 安装 Rust（nightly + Cranelift 后端）
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          targets: x86_64-linux-android
+          components: rustc-codegen-cranelift-preview
+
+      - name: 💾 缓存 Rust 构建
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: android-smoke-v1
+
+      - name: 📦 安装 protoc（需新版支持 proto3 optional）
+        run: |
+          PB_VERSION=27.3
+          curl -fsSL --retry 10 --retry-all-errors --retry-delay 5 -o /tmp/protoc.zip \
+            "https://github.com/protocolbuffers/protobuf/releases/download/v${PB_VERSION}/protoc-${PB_VERSION}-linux-x86_64.zip"
+          sudo unzip -o -q /tmp/protoc.zip -d /usr/local
+          protoc --version
+
+      - name: 📥 安装 npm 依赖
+        run: npm install --no-audit --no-fund
+
+      # 与 build.yml 的 Android job 保持同一流程（图标 → init → build），
+      # 这样冒烟测试测到的正是正式构建产物的形态。
+      - name: 🖼️ 重新生成图标（Android 启动器图标）
+        run: npx tauri icon app-icon.png
+
+      - name: 🏗️ 初始化 Android 工程
+        run: npx tauri android init --ci
+
+      - name: 🔨 构建 x86_64 Release APK
+        shell: bash
+        env:
+          # RUSTFLAGS 环境变量会整体覆盖 .cargo/config.toml 的 rustflags：
+          # 保留 Cranelift 与 16KB 页对齐，去掉模拟器不支持的 x86-64-v4 基线
+          RUSTFLAGS: '-Zcodegen-backend=cranelift -C link-arg=-Wl,-z,max-page-size=16384'
+        run: node .github/scripts/build-parallel.mjs android build --ci --apk --target x86_64
+
+      - name: 🔏 调试签名（Release APK 未签名，模拟器无法直接安装）
+        run: |
+          set -e
+          APK="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n1)"
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)"
+          if "$BT/zipalign" -c -P 16 4 "$APK" > /dev/null 2>&1; then
+            echo "16KB 页对齐校验: 通过"
+          else
+            echo "::warning::存在未按 16KB 页对齐的 .so（新机型 dlopen 会失败）"
+          fi
+          keytool -genkeypair -keystore "$RUNNER_TEMP/debug.keystore" -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/debug.keystore" --ks-pass pass:android \
+            --key-pass pass:android --out "$RUNNER_TEMP/smoke.apk" "$APK"
+          "$BT/apksigner" verify "$RUNNER_TEMP/smoke.apk" && echo "签名校验: 通过"
+
+      - name: 🔍 APK 体检（ABI / 清单 / 启动器图标）
+        run: |
+          set -e
+          APK="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n1)"
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)"
+          {
+            echo "APK: $(basename "$APK")（$(stat -c %s "$APK") 字节）"
+            "$BT/aapt2" dump badging "$APK" 2>/dev/null \
+              | grep -E "^(package|sdkVersion|targetSdkVersion|application-label|application-icon|uses-permission|native-code|launchable-activity)" \
+              || echo "(aapt2 dump badging 不可用)"
+            echo "--- 合并后的 AndroidManifest ---"
+            "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$APK"
+            node .github/scripts/apk-inspect.mjs "$APK" "$BT/aapt2"
+          } | tee "$RUNNER_TEMP/apk-report.txt"
+
+      - name: 📱 启动模拟器
+        run: |
+          set -e
+          AVDMANAGER="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/avdmanager | head -n1)"
+          echo no | "$AVDMANAGER" create avd --force --name ci \
+            --package "system-images;android-${ANDROID_API};google_apis;x86_64" \
+            --device pixel_4 > /dev/null
+          nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio \
+            -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 \
+            > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          adb start-server > /dev/null 2>&1
+          timeout 420 adb wait-for-device
+          for i in $(seq 1 72); do
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+              break
+            fi
+            sleep 5
+          done
+          if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" != "1" ]; then
+            echo "::error::模拟器未在时限内完成启动"
+            tail -n 40 "$RUNNER_TEMP/emulator.log"
+            exit 1
+          fi
+          adb devices -l
+          echo "Android 版本: $(adb shell getprop ro.build.version.release)"
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+
+      - name: 🚀 安装并启动应用，采集 logcat
+        run: |
+          set -u
+          adb install -r "$RUNNER_TEMP/smoke.apk"
+          adb logcat -c
+          adb shell am start -W -n "$APP_ID/.MainActivity"
+          sleep 30
+          PID="$(adb shell pidof "$APP_ID" | tr -d '\r')"
+          ALIVE_30=$([ -n "$PID" ] && echo yes || echo no)
+          sleep 20
+          PID2="$(adb shell pidof "$APP_ID" | tr -d '\r')"
+          ALIVE_50=$([ -n "$PID2" ] && echo yes || echo no)
+          adb exec-out screencap -p > "$RUNNER_TEMP/app.png"
+          adb logcat -d -v threadtime > "$RUNNER_TEMP/logcat.txt"
+          adb shell am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d "package:$APP_ID" > /dev/null 2>&1
+          sleep 4
+          adb exec-out screencap -p > "$RUNNER_TEMP/appinfo.png"
+          adb shell input keyevent KEYCODE_BACK
+          {
+            echo "== 存活检查 =="
+            echo "启动后 30s 存活: $ALIVE_30 (pid=$PID)"
+            echo "启动后 50s 存活: $ALIVE_50 (pid=$PID2)"
+            adb shell dumpsys activity activities 2>/dev/null | grep -E "ResumedActivity" | head -n 4
+            echo "== 进程日志（Rust panic / JVM 崩溃 / native tombstone / WebView 控制台）=="
+            grep -nE "Stellaris|RustStdoutStderr|FATAL|Fatal signal|SIGSEGV|SIGILL|SIGABRT|SIGBUS|panicked|UnsatisfiedLink|ClassNotFound|CONSOLE|astral_lib|backtrace|#[0-9]+ pc |has died" \
+              "$RUNNER_TEMP/logcat.txt" | tail -n 140
+            echo "== APK 体检报告（回显）=="
+            cat "$RUNNER_TEMP/apk-report.txt"
+          } | tee "$RUNNER_TEMP/summary.txt"
+          if [ "$ALIVE_50" != "yes" ]; then
+            echo "::error::应用进程在启动后 50 秒内消失 —— 闪退复现"
+            exit 1
+          fi
+          echo "::notice title=冒烟测试通过::应用启动 50 秒后进程仍存活"
+
+      - name: 📤 上传诊断产物
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-smoke-diagnostics
+          path: |
+            ${{ runner.temp }}/logcat.txt
+            ${{ runner.temp }}/emulator.log
+            ${{ runner.temp }}/summary.txt
+            ${{ runner.temp }}/apk-report.txt
+            ${{ runner.temp }}/app.png
+            ${{ runner.temp }}/appinfo.png
+          if-no-files-found: warn
+          retention-days: 14
