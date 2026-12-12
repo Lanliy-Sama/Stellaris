@@ -15,9 +15,9 @@ on:
     paths:
       - '.github/workflows/android-smoke.yml'
       - '.github/scripts/apk-inspect.mjs'
+      - '.github/scripts/generate-stellaris-icon.mjs'
       - 'src-tauri/**'
       - 'vpn-service-plugin/**'
-      - 'app-icon.png'
 
 concurrency:
   group: android-smoke-${{ github.ref }}
@@ -57,6 +57,8 @@ jobs:
             sudo udevadm trigger --name-match=kvm || true
           fi
           ls -l /dev/kvm || echo "::warning::/dev/kvm 不存在，模拟器无法硬件加速"
+          echo "用户组: $(id -nG)"
+          echo "CPU 虚拟化标志条数: $(grep -Ec '(vmx|svm)' /proc/cpuinfo || true)"
 
       - name: 🤖 安装 NDK / 模拟器 / 系统镜像
         run: |
@@ -76,11 +78,19 @@ jobs:
             "system-images;android-${ANDROID_API};google_apis;x86_64" > /dev/null
           echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VER" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VER" >> "$GITHUB_ENV"
+          # adb / emulator 默认不在 PATH 里，后续步骤一律走绝对路径
+          AVDMANAGER="${SDKMANAGER%/sdkmanager}/avdmanager"
+          echo "ADB=$ANDROID_HOME/platform-tools/adb" >> "$GITHUB_ENV"
+          echo "EMULATOR=$ANDROID_HOME/emulator/emulator" >> "$GITHUB_ENV"
+          echo "AVDMANAGER=$AVDMANAGER" >> "$GITHUB_ENV"
           # kcp-sys 等 C 依赖经 bindgen 生成绑定时需要 NDK sysroot 头文件
           SYSROOT="$ANDROID_HOME/ndk/$NDK_VER/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
           echo "BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=--sysroot=$SYSROOT --target=aarch64-linux-android24" >> "$GITHUB_ENV"
           echo "BINDGEN_EXTRA_CLANG_ARGS_x86_64_linux_android=--sysroot=$SYSROOT --target=x86_64-linux-android24" >> "$GITHUB_ENV"
-          ls -d "$ANDROID_HOME/emulator" "$ANDROID_HOME/system-images/android-${ANDROID_API}/google_apis/x86_64"
+          ls -l "$ANDROID_HOME/emulator/emulator" "$ANDROID_HOME/platform-tools/adb" "$AVDMANAGER" 2>/dev/null || ls -l "$ANDROID_HOME/cmdline-tools"
+          "$ANDROID_HOME/platform-tools/adb" version | head -n 2
+          "$ANDROID_HOME/emulator/emulator" -version | head -n 2
+          ls -d "$ANDROID_HOME/system-images/android-${ANDROID_API}/google_apis/x86_64"
 
       - name: 🦀 安装 Rust（nightly + Cranelift 后端）
         uses: dtolnay/rust-toolchain@nightly
@@ -88,11 +98,13 @@ jobs:
           targets: x86_64-linux-android
           components: rustc-codegen-cranelift-preview
 
+      # 失败也保存缓存：排查闪退时需要反复重跑，依赖编译结果不应每次重来
       - name: 💾 缓存 Rust 构建
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
           key: android-smoke-v1
+          cache-on-failure: true
 
       - name: 📦 安装 protoc（需新版支持 proto3 optional）
         run: |
@@ -105,13 +117,23 @@ jobs:
       - name: 📥 安装 npm 依赖
         run: npm install --no-audit --no-fund
 
-      # 与 build.yml 的 Android job 保持同一流程（图标 → init → build），
+      # 与 build.yml 的 Android job 保持同一流程（品牌图标 → init → 自适应图标 → build），
       # 这样冒烟测试测到的正是正式构建产物的形态。
-      - name: 🖼️ 重新生成图标（Android 启动器图标）
-        run: npx tauri icon app-icon.png
+      - name: 🎨 生成 Stellaris 品牌图标（瓷砖 + Android 自适应分层）
+        run: node .github/scripts/generate-stellaris-icon.mjs
 
       - name: 🏗️ 初始化 Android 工程
         run: npx tauri android init --ci
+
+      - name: 🖼️ 生成启动器图标
+        run: |
+          set -e
+          # 必须晚于 android init：gen/android 存在后 CLI 才会把图标写进工程的 res/
+          npx tauri icon src-tauri/installer/assets/stellaris-icon.json
+          # 清掉模板自带的 Tauri logo 矢量图（自适应图标已改用分层资源）
+          rm -f src-tauri/gen/android/app/src/main/res/drawable/ic_launcher_background.xml \
+                src-tauri/gen/android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml
+          ls -R src-tauri/gen/android/app/src/main/res | head -n 60
 
       - name: 🔨 构建 x86_64 Release APK
         shell: bash
@@ -148,63 +170,62 @@ jobs:
             "$BT/aapt2" dump badging "$APK" 2>/dev/null \
               | grep -E "^(package|sdkVersion|targetSdkVersion|application-label|application-icon|uses-permission|native-code|launchable-activity)" \
               || echo "(aapt2 dump badging 不可用)"
-            echo "--- 合并后的 AndroidManifest ---"
-            "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$APK"
-            node .github/scripts/apk-inspect.mjs "$APK" "$BT/aapt2"
+            echo "--- 合并后的 AndroidManifest（application 之前）---"
+            "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$APK" | sed -n '1,/E: application /p'
+            node .github/scripts/apk-inspect.mjs "$APK" "$BT/aapt2" --assert-brand
           } | tee "$RUNNER_TEMP/apk-report.txt"
 
       - name: 📱 启动模拟器
         run: |
-          set -e
-          AVDMANAGER="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/avdmanager | head -n1)"
+          set -ex
           echo no | "$AVDMANAGER" create avd --force --name ci \
             --package "system-images;android-${ANDROID_API};google_apis;x86_64" \
             --device pixel_4 > /dev/null
-          nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio \
+          nohup "$EMULATOR" -avd ci -no-window -no-audio \
             -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 \
             > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          adb start-server > /dev/null 2>&1
-          timeout 420 adb wait-for-device
+          "$ADB" start-server > /dev/null 2>&1
+          timeout 420 "$ADB" wait-for-device
           for i in $(seq 1 72); do
-            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+            if [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
               break
             fi
             sleep 5
           done
-          if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" != "1" ]; then
+          if [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" != "1" ]; then
             echo "::error::模拟器未在时限内完成启动"
             tail -n 40 "$RUNNER_TEMP/emulator.log"
             exit 1
           fi
-          adb devices -l
-          echo "Android 版本: $(adb shell getprop ro.build.version.release)"
-          adb shell settings put global window_animation_scale 0
-          adb shell settings put global transition_animation_scale 0
-          adb shell settings put global animator_duration_scale 0
+          "$ADB" devices -l
+          echo "Android 版本: $("$ADB" shell getprop ro.build.version.release)"
+          "$ADB" shell settings put global window_animation_scale 0
+          "$ADB" shell settings put global transition_animation_scale 0
+          "$ADB" shell settings put global animator_duration_scale 0
 
       - name: 🚀 安装并启动应用，采集 logcat
         run: |
           set -u
-          adb install -r "$RUNNER_TEMP/smoke.apk"
-          adb logcat -c
-          adb shell am start -W -n "$APP_ID/.MainActivity"
+          "$ADB" install -r "$RUNNER_TEMP/smoke.apk"
+          "$ADB" logcat -c
+          "$ADB" shell am start -W -n "$APP_ID/.MainActivity"
           sleep 30
-          PID="$(adb shell pidof "$APP_ID" | tr -d '\r')"
+          PID="$("$ADB" shell pidof "$APP_ID" | tr -d '\r')"
           ALIVE_30=$([ -n "$PID" ] && echo yes || echo no)
           sleep 20
-          PID2="$(adb shell pidof "$APP_ID" | tr -d '\r')"
+          PID2="$("$ADB" shell pidof "$APP_ID" | tr -d '\r')"
           ALIVE_50=$([ -n "$PID2" ] && echo yes || echo no)
-          adb exec-out screencap -p > "$RUNNER_TEMP/app.png"
-          adb logcat -d -v threadtime > "$RUNNER_TEMP/logcat.txt"
-          adb shell am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d "package:$APP_ID" > /dev/null 2>&1
+          "$ADB" exec-out screencap -p > "$RUNNER_TEMP/app.png"
+          "$ADB" logcat -d -v threadtime > "$RUNNER_TEMP/logcat.txt"
+          "$ADB" shell am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d "package:$APP_ID" > /dev/null 2>&1
           sleep 4
-          adb exec-out screencap -p > "$RUNNER_TEMP/appinfo.png"
-          adb shell input keyevent KEYCODE_BACK
+          "$ADB" exec-out screencap -p > "$RUNNER_TEMP/appinfo.png"
+          "$ADB" shell input keyevent KEYCODE_BACK
           {
             echo "== 存活检查 =="
             echo "启动后 30s 存活: $ALIVE_30 (pid=$PID)"
             echo "启动后 50s 存活: $ALIVE_50 (pid=$PID2)"
-            adb shell dumpsys activity activities 2>/dev/null | grep -E "ResumedActivity" | head -n 4
+            "$ADB" shell dumpsys activity activities 2>/dev/null | grep -E "ResumedActivity" | head -n 4
             echo "== 进程日志（Rust panic / JVM 崩溃 / native tombstone / WebView 控制台）=="
             grep -nE "Stellaris|RustStdoutStderr|FATAL|Fatal signal|SIGSEGV|SIGILL|SIGABRT|SIGBUS|panicked|UnsatisfiedLink|ClassNotFound|CONSOLE|astral_lib|backtrace|#[0-9]+ pc |has died" \
               "$RUNNER_TEMP/logcat.txt" | tail -n 140

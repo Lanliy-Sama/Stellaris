@@ -738,12 +738,29 @@ pub fn open_external(url: String) -> Result<(), String> {
 
 /* ==================== Android VPN ==================== */
 
+/// run_mobile_plugin 会阻塞等待 Kotlin 回调，而 Kotlin 侧的 VPN 命令都用
+/// runOnUiThread 把结果投回主线程。同步命令跑在主线程上等待，UI 线程任务就永远
+/// 执行不到 —— 自己等自己，必然死锁（表现为点连接后整个应用卡死直至 ANR）。
+/// 所以这三个命令必须是 async，把阻塞等待挪到线程池。
+#[cfg(target_os = "android")]
+fn vpn_call<T, F>(task: F) -> tauri::async_runtime::JoinHandle<Result<T, String>>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(task)
+}
+
 /// 检查/申请系统 VPN 授权；返回 `{ granted }`。
 #[cfg(target_os = "android")]
 #[tauri::command]
-pub fn vpn_prepare(app: AppHandle) -> Result<Value, String> {
-    let status = app.vpnservice().prepare_vpn()?;
-    serde_json::to_value(status).map_err(|e| e.to_string())
+pub async fn vpn_prepare(app: AppHandle) -> Result<Value, String> {
+    vpn_call(move || {
+        let status = app.vpnservice().prepare_vpn()?;
+        serde_json::to_value(status).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("VPN 任务调度失败: {e}"))?
 }
 
 #[cfg(not(target_os = "android"))]
@@ -755,10 +772,14 @@ pub fn vpn_prepare(_app: AppHandle) -> Result<Value, String> {
 /// 启动 VpnService 并返回 TUN fd；返回 `{ fd }` 或 `{ errorMsg }`。
 #[cfg(target_os = "android")]
 #[tauri::command]
-pub fn vpn_start(app: AppHandle, options: Value) -> Result<Value, String> {
+pub async fn vpn_start(app: AppHandle, options: Value) -> Result<Value, String> {
     let req: StartVpnRequest = serde_json::from_value(options).map_err(|e| e.to_string())?;
-    let status = app.vpnservice().start_vpn(req)?;
-    serde_json::to_value(status).map_err(|e| e.to_string())
+    vpn_call(move || {
+        let status = app.vpnservice().start_vpn(req)?;
+        serde_json::to_value(status).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("VPN 任务调度失败: {e}"))?
 }
 
 #[cfg(not(target_os = "android"))]
@@ -770,9 +791,10 @@ pub fn vpn_start(_app: AppHandle, _options: Value) -> Result<Value, String> {
 /// 关闭 VpnService 并回收 TUN。
 #[cfg(target_os = "android")]
 #[tauri::command]
-pub fn vpn_stop(app: AppHandle) -> Result<(), String> {
-    app.vpnservice().stop_vpn()?;
-    Ok(())
+pub async fn vpn_stop(app: AppHandle) -> Result<(), String> {
+    vpn_call(move || app.vpnservice().stop_vpn())
+        .await
+        .map_err(|e| format!("VPN 任务调度失败: {e}"))?
 }
 
 #[cfg(not(target_os = "android"))]

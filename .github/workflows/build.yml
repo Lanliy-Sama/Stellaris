@@ -288,13 +288,22 @@ jobs:
       - name: 📥 安装 npm 依赖
         run: npm install --no-audit --no-fund
 
-      # gen/ 每次全新生成：init 之前必须先用原图重出图标，
-      # 否则 APK 启动器图标是 Tauri 默认图标（桌面 job 有同款步骤）
-      - name: 🖼️ 重新生成图标（Android 启动器图标）
-        run: npx tauri icon app-icon.png
+      # gen/ 每次全新生成。`tauri icon` 只有在 gen/android/app/src/main/res 已存在时
+      # 才会写入 Android 工程（否则落到没人用的 icons/android/），所以顺序必须是
+      # 生成品牌图层 → android init → tauri icon（清单：渐变背景层 + 节点标前景层）。
+      - name: 🎨 生成 Stellaris 品牌图标（瓷砖 + Android 自适应分层）
+        run: node .github/scripts/generate-stellaris-icon.mjs
 
       - name: 🏗️ 初始化 Android 工程
         run: npx tauri android init --ci
+
+      - name: 🖼️ 生成启动器图标（自适应图标，必须在 init 之后）
+        run: |
+          set -e
+          npx tauri icon src-tauri/installer/assets/stellaris-icon.json
+          # 清掉模板自带的 Tauri logo 矢量图（自适应图标已改用分层资源）
+          rm -f src-tauri/gen/android/app/src/main/res/drawable/ic_launcher_background.xml \
+                src-tauri/gen/android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml
 
       - name: 🔨 构建 APK（arm64-v8a）
         shell: bash
@@ -327,6 +336,15 @@ jobs:
             echo "构建版本: $VERSION"
           fi
           node .github/scripts/build-parallel.mjs android build --ci $CFG --apk --target aarch64
+
+      # 启动器图标回归防线：拆包核对自适应图标分层 + 渐变 / 节点标品牌色，
+      # 不是 Stellaris 图标（例如又是 Tauri 默认 logo）则直接让构建失败。
+      - name: ✅ 校验 APK 启动器图标
+        run: |
+          set -e
+          APK="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n1)"
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)"
+          node .github/scripts/apk-inspect.mjs "$APK" "$BT/aapt2" --assert-brand
 
       - name: 📤 上传 APK
         uses: actions/upload-artifact@v4

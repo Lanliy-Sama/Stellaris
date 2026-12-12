@@ -351,6 +351,16 @@ class ServiceManager {
 
     /* 日志通道 */
     this._initLogCapture();
+    /* 上次运行的原生崩溃现场：Rust 启动时已从 astral-panic.log 取出并清空，
+     * 写进日志页 —— 设备上没有 adb 也能看到崩溃原因。 */
+    if (isTauri()) {
+      import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke('last_crash_report'))
+        .then((report) => {
+          if (report) this.pushLog(`[crash] 上一次运行发生原生崩溃：${String(report).replace(/\s*\n\s*/g, ' ')}`);
+        })
+        .catch(() => {});
+    }
 
     this.initialized = true;
 

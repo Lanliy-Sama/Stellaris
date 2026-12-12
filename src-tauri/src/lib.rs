@@ -142,6 +142,48 @@ fn frontend_heartbeat() {
     recovery::heartbeat();
 }
 
+/// setup 阶段写入应用句柄：panic 钩子靠它把崩溃现场落到数据目录
+/// （钩子在 run() 入口安装，早于句柄就绪的 panic 只进 stderr / logcat）。
+static PANIC_APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+
+/// 上一次运行留下的崩溃现场。启动时读出并清空 astral-panic.log，
+/// 由前端经 last_crash_report 取走写进日志页 —— 设备上没有 adb 也能看到崩溃原因。
+static LAST_RUN_CRASH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+/// panic 钩子：release 构建没有控制台，panic 信息落应用数据目录 astral-panic.log
+/// （Android 的 temp_dir 不可写，必须用应用数据目录），并同步写入 logcat。
+/// panic = "abort" 时 hook 先于进程终止执行，任何崩溃现场必留痕。
+/// 在 run() 入口安装：插件初始化阶段的 panic 同样能被记录。
+fn install_panic_hook() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(std::boxed::Box::new(move |info| {
+        let line = format!(
+            "[{:?}] {}",
+            std::time::SystemTime::now(),
+            info.to_string().replace('\n', " | ")
+        );
+        if let Some(app) = PANIC_APP.get() {
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(data_root(app).join("astral-panic.log"))
+            {
+                use std::io::Write as _;
+                let _ = writeln!(f, "{line}");
+            }
+        }
+        #[cfg(target_os = "android")]
+        logcat_error(&line);
+        default_hook(info);
+    }));
+}
+
+/// 上一次运行的崩溃现场（None = 上次正常退出或首次运行）
+#[tauri::command]
+fn last_crash_report() -> Option<String> {
+    LAST_RUN_CRASH.get().cloned().flatten()
+}
+
 /// 应用数据目录（背景文件所在，确保存在）
 fn bg_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     let dir = data_root(app);
@@ -675,6 +717,10 @@ fn logcat_error(message: &str) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // 第一件事：装上 panic 钩子。panic = "abort" 之下，之后任何一步的
+    // unwrap / expect 失败都会先经过这里再终止进程，现场不至于完全丢失。
+    install_panic_hook();
+
     // Windows 下创建 Wintun TUN 适配器必须管理员权限。安装器虽以管理员
     // 安装（perMachine），但 RunAsUser 启动的应用本身是非提权的——
     // 没有这一步，连接房间时会确定性失败并提示“无法创建TUN”。
@@ -781,6 +827,7 @@ pub fn run() {
             clear_custom_background,
             data_root_dir,
             frontend_heartbeat,
+            last_crash_report,
             commands::optimize_memory,
             bgm_write_begin,
             bgm_write_append,
@@ -815,31 +862,18 @@ pub fn run() {
         .setup(|app| {
             // SteamHelper 式崩溃快速恢复：前端 5s 心跳，停跳 30s 弹原生恢复窗
             recovery::start_watchdog(app.handle().clone());
-			// panic 钩子：release GUI 无 stderr，panic 信息落应用数据目录 astral-panic.log
-			// （Android 的 temp_dir 不可写，必须用应用数据目录），并同步写入 logcat。
-			// panic = "abort" 时 hook 先于进程终止执行，任何崩溃现场必留痕。
-			{
-				let panic_dir = data_root(app.handle());
-				let default_hook = std::panic::take_hook();
-				std::panic::set_hook(std::boxed::Box::new(move |info| {
-					let line = format!(
-						"[{:?}] {}",
-						std::time::SystemTime::now(),
-						info.to_string().replace('\n', " | ")
-					);
-					if let Ok(mut f) = std::fs::OpenOptions::new()
-						.create(true)
-						.append(true)
-						.open(panic_dir.join("astral-panic.log"))
-					{
-						use std::io::Write as _;
-						let _ = writeln!(f, "{line}");
-					}
-					#[cfg(target_os = "android")]
-					logcat_error(&line);
-					default_hook(info);
-				}));
-			}
+            // panic 钩子（已在 run() 入口安装）从这一刻起把现场落进数据目录；
+            // 同时把上一次运行留下的崩溃现场取走，供前端写进日志页。
+            {
+                let _ = PANIC_APP.set(app.handle().clone());
+                let panic_log = data_root(app.handle()).join("astral-panic.log");
+                let previous = std::fs::read_to_string(&panic_log)
+                    .ok()
+                    .map(|text| text.trim_end().to_string())
+                    .filter(|text| !text.is_empty());
+                let _ = std::fs::write(&panic_log, "");
+                let _ = LAST_RUN_CRASH.set(previous);
+            }
 
             // 预热 astral-core 的 tokio 运行时（曾在命令线程首次初始化时卡死）
             astral_core::api::simple::preinit_runtime();

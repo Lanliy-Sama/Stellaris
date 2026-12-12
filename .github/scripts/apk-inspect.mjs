@@ -115,7 +115,8 @@ function decodePng(buf) {
 const hex = (r, g, b) =>
   '#' + [r, g, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
 
-function describe(img) {
+/** 覆盖率 / 平均色（预乘 alpha）/ HSV：覆盖率与色相用于品牌断言 */
+function measure(img) {
   let r = 0;
   let g = 0;
   let b = 0;
@@ -130,7 +131,26 @@ function describe(img) {
     a += al;
     if (al > 16) covered++;
   }
-  return `覆盖率=${(covered / n).toFixed(2)} 平均色=${a ? hex(r / a, g / a, b / a) : '#000000'}`;
+  const avg = a ? [r / a, g / a, b / a] : [0, 0, 0];
+  const [rr, gg, bb] = avg.map((v) => v / 255);
+  const max = Math.max(rr, gg, bb);
+  const min = Math.min(rr, gg, bb);
+  const d = max - min;
+  let hue = 0;
+  if (d > 0) {
+    if (max === rr) hue = ((gg - bb) / d) % 6;
+    else if (max === gg) hue = (bb - rr) / d + 2;
+    else hue = (rr - gg) / d + 4;
+    hue *= 60;
+    if (hue < 0) hue += 360;
+  }
+  return {
+    coverage: covered / n,
+    avg: avg.map((v) => Math.round(v)),
+    hue,
+    saturation: max ? d / max : 0,
+    brightness: max,
+  };
 }
 
 /** cols×rows 网格平均色（预乘 alpha），透明格子留空 —— 肉眼在日志里即可辨认图形主色 */
@@ -184,6 +204,8 @@ if (aapt2) {
 }
 
 console.log('--- 启动器图标 ---');
+const assertBrand = process.argv.includes('--assert-brand');
+const brandChecks = [];
 let shown = 0;
 for (const e of entries) {
   const label = names.get(e.name) || e.name;
@@ -191,14 +213,16 @@ for (const e of entries) {
   if (!/launcher/.test(label)) continue;
   const buf = sh(['unzip', '-p', apk, e.name]);
   console.log(`\n${label}  ← ${e.name}（${e.size} 字节）`);
-  if (label.endsWith('.xml')) continue;
   try {
     const img = decodePng(buf);
-    console.log(`  ${img.w}×${img.h}  ${describe(img)}`);
+    const { coverage, avg, hue, saturation, brightness } = measure(img);
+    console.log(`  ${img.w}×${img.h}  覆盖率=${coverage.toFixed(2)} 平均色=${hex(...avg)} 色相=${hue.toFixed(0)}°`);
     console.log(grid(img));
+    brandChecks.push({ label, coverage, avg, hue, saturation, brightness });
     shown++;
   } catch (err) {
     console.log(`  解码失败: ${err.message}`);
+    brandChecks.push({ label, error: err.message });
   }
   if (shown >= 16) {
     console.log('（其余图标省略）');
@@ -209,5 +233,40 @@ for (const e of entries) {
 for (const [file, label] of names) {
   if (!/launcher/.test(label) || !file.endsWith('.xml')) continue;
   console.log(`\n${label}  ← ${file}`);
-  console.log(sh(['unzip', '-p', apk, file]).toString('utf8').trim());
+  const xml = sh(['unzip', '-p', apk, file]).toString('utf8').trim();
+  console.log(xml);
+  brandChecks.push({ label, xml });
+}
+
+/* 品牌断言：Stellaris 图标 = 青→蓝对角渐变（色相 175°~222°）+ 白色节点标。
+ * Tauri 模板默认图标是青 + 黄双色的 Tauri logo，且没有自适应图标分层 —— 两者都会在这里被拦下。 */
+if (assertBrand) {
+  const failures = [];
+  const adaptive = brandChecks.find((c) => /mipmap\/ic_launcher \(/.test(c.label) && c.xml != null);
+  if (!adaptive) {
+    failures.push('缺少 mipmap-anydpi-v26/ic_launcher.xml（自适应图标）：Android 8+ 只会显示旧版位图');
+  } else {
+    for (const ref of ['@mipmap/ic_launcher_foreground', '@mipmap/ic_launcher_background']) {
+      if (!adaptive.xml.includes(ref)) failures.push(`自适应图标未引用 ${ref}`);
+    }
+  }
+  for (const c of brandChecks) {
+    if (c.xml != null || c.error) continue;
+    if (/ic_launcher_foreground|ic_launcher_monochrome/.test(c.label)) {
+      if (c.coverage < 0.06 || c.coverage > 0.4) failures.push(`${c.label} 前景覆盖率异常: ${c.coverage.toFixed(2)}`);
+      if (Math.min(...c.avg) < 225) failures.push(`${c.label} 前景不是白色节点标: ${hex(...c.avg)}`);
+    } else if (/ic_launcher/.test(c.label)) {
+      if (c.hue < 165 || c.hue > 235) failures.push(`${c.label} 不是品牌渐变色: ${hex(...c.avg)}（色相 ${c.hue.toFixed(0)}°）`);
+      if (c.saturation < 0.4) failures.push(`${c.label} 饱和度过低: ${c.saturation.toFixed(2)}`);
+      if (/ic_launcher \(/.test(c.label) && c.coverage < 0.55) failures.push(`${c.label} 覆盖率过低: ${c.coverage.toFixed(2)}`);
+      if (/ic_launcher_background/.test(c.label) && c.coverage < 0.98) failures.push(`${c.label} 背景层应满版: ${c.coverage.toFixed(2)}`);
+    }
+  }
+  console.log('\n--- 品牌断言 ---');
+  if (failures.length) {
+    for (const f of failures) console.log(`  ✗ ${f}`);
+    console.error(`启动器图标校验失败（${failures.length} 项）`);
+    process.exit(1);
+  }
+  console.log('  ✓ 自适应图标分层齐全，渐变与节点标均为 Stellaris 品牌色');
 }
