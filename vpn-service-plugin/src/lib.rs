@@ -20,13 +20,17 @@ pub use mobile::Vpnservice;
 
 #[cfg(target_os = "android")]
 pub trait VpnserviceExt<R: Runtime> {
-    fn vpnservice(&self) -> &Vpnservice<R>;
+    fn vpnservice(&self) -> Result<&Vpnservice<R>, String>;
 }
 
 #[cfg(target_os = "android")]
 impl<R: Runtime, T: Manager<R>> VpnserviceExt<R> for T {
-    fn vpnservice(&self) -> &Vpnservice<R> {
-        self.state::<Vpnservice<R>>().inner()
+    /// 用 try_state 而不是 state()：后者在状态未注册时直接 panic，
+    /// 而 panic = abort 会带走整个进程。未就绪时返回错误即可。
+    fn vpnservice(&self) -> Result<&Vpnservice<R>, String> {
+        self.try_state::<Vpnservice<R>>()
+            .ok_or_else(|| "VPN 服务尚未初始化".to_string())
+            .map(|state| state.inner())
     }
 }
 

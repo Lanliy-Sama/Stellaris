@@ -380,6 +380,46 @@ pub async fn has_npcap_driver() -> bool {
     .unwrap_or(true)
 }
 
+/// Linux：TUN 创建权限探测。EasyTier 建 TUN 设备需要 CAP_NET_ADMIN；
+/// 未授权时提前返回可执行的授权指引，而不是让连接在半途以晦涩错误失败。
+/// 其他平台恒为 ok（Windows 由入口的提权流程保证，Android 走 VpnService 的 fd）。
+#[tauri::command]
+pub async fn tun_capability_status() -> Result<Value, String> {
+    offload(move || {
+        #[cfg(target_os = "linux")]
+        {
+            let exe = std::env::current_exe()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            // /proc/self/status 的 CapEff 是十六进制能力位掩码，CAP_NET_ADMIN = 12 号位
+            let has_cap = std::fs::read_to_string("/proc/self/status")
+                .ok()
+                .and_then(|text| {
+                    text.lines()
+                        .find(|line| line.starts_with("CapEff:"))
+                        .and_then(|line| line.split_whitespace().nth(1))
+                        .and_then(|hex| u64::from_str_radix(hex, 16).ok())
+                })
+                .map(|caps| caps & (1 << 12) != 0)
+                .unwrap_or(false);
+            if has_cap {
+                Ok(serde_json::json!({ "ok": true }))
+            } else {
+                Ok(serde_json::json!({
+                    "ok": false,
+                    "exe": exe,
+                    "hint": format!("sudo setcap cap_net_admin,cap_net_raw+eip \"{exe}\""),
+                }))
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Ok(serde_json::json!({ "ok": true }))
+        }
+    })
+    .await?
+}
+
 /// 前端日志落盘（pushLog 镜像，写 %TEMP%\\astral-cmd.log）。
 #[tauri::command]
 pub fn frontend_log(msg: String) {
@@ -425,7 +465,43 @@ pub async fn set_startup(enable: bool, minimize: bool) -> Result<(), String> {
                 Err(e) => Err(e.to_string()),
             }
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "linux")]
+        {
+            // XDG 自启动：~/.config/autostart/<id>.desktop。AppImage 的 current_exe
+            // 在临时挂载点里（重启后路径失效），用 APPIMAGE 指回 .AppImage 文件本身。
+            let config_root = std::env::var("XDG_CONFIG_HOME")
+                .ok()
+                .filter(|value| !value.is_empty())
+                .or_else(|| std::env::var("HOME").ok().map(|home| format!("{home}/.config")))
+                .ok_or_else(|| "无法确定 XDG 配置目录".to_string())?;
+            let autostart = format!("{config_root}/autostart");
+            std::fs::create_dir_all(&autostart).map_err(|e| format!("创建自启动目录失败: {e}"))?;
+            let path = format!("{autostart}/com.kevin.astral.desktop");
+            if enable {
+                let exe = std::env::var("APPIMAGE")
+                    .ok()
+                    .filter(|value| !value.is_empty())
+                    .or_else(|| {
+                        std::env::current_exe()
+                            .ok()
+                            .map(|p| p.to_string_lossy().into_owned())
+                    })
+                    .ok_or_else(|| "无法确定程序路径".to_string())?;
+                let arguments = if minimize { " --autostart --minimized" } else { " --autostart" };
+                let desktop = format!(
+                    "[Desktop Entry]\nType=Application\nName=Stellaris\nComment=Stellaris 虚拟局域网\nExec=\"{exe}\"{arguments}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+                );
+                std::fs::write(&path, desktop).map_err(|e| format!("写入自启动项失败: {e}"))?;
+            } else {
+                match std::fs::remove_file(&path) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(format!("移除自启动项失败: {e}")),
+                }
+            }
+            Ok(())
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
         {
             let _ = (enable, minimize);
             Ok(())
@@ -728,12 +804,17 @@ fn trim_all_processes() -> Result<usize, String> {
     Ok(trimmed)
 }
 
+/// async：opener 在 Android 上要经插件回 UI 线程，同步命令在主线程里等它
+/// 就是自己等自己（与 VPN 命令同一个死锁），所以挪到线程池。
 #[tauri::command]
-pub fn open_external(url: String) -> Result<(), String> {
+pub async fn open_external(url: String) -> Result<(), String> {
     // 统一走 tauri-plugin-opener（前端 Api.svelte 同样以插件为首选、本命令兜底）：
     // Windows 下 `cmd /C start` 会把 URL 中的 & 当作命令分隔符截断，
     // 对带空格/中文的路径也不可靠；插件直接调用系统关联程序打开。
-    tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
+    offload(move || {
+        tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
+    })
+    .await?
 }
 
 /* ==================== Android VPN ==================== */
@@ -756,7 +837,7 @@ where
 #[tauri::command]
 pub async fn vpn_prepare(app: AppHandle) -> Result<Value, String> {
     vpn_call(move || {
-        let status = app.vpnservice().prepare_vpn()?;
+        let status = app.vpnservice()?.prepare_vpn()?;
         serde_json::to_value(status).map_err(|e| e.to_string())
     })
     .await
@@ -775,7 +856,7 @@ pub fn vpn_prepare(_app: AppHandle) -> Result<Value, String> {
 pub async fn vpn_start(app: AppHandle, options: Value) -> Result<Value, String> {
     let req: StartVpnRequest = serde_json::from_value(options).map_err(|e| e.to_string())?;
     vpn_call(move || {
-        let status = app.vpnservice().start_vpn(req)?;
+        let status = app.vpnservice()?.start_vpn(req)?;
         serde_json::to_value(status).map_err(|e| e.to_string())
     })
     .await
@@ -792,7 +873,7 @@ pub fn vpn_start(_app: AppHandle, _options: Value) -> Result<Value, String> {
 #[cfg(target_os = "android")]
 #[tauri::command]
 pub async fn vpn_stop(app: AppHandle) -> Result<(), String> {
-    vpn_call(move || app.vpnservice().stop_vpn().map(|_| ()))
+    vpn_call(move || app.vpnservice()?.stop_vpn().map(|_| ()))
         .await
         .map_err(|e| format!("VPN 任务调度失败: {e}"))?
 }

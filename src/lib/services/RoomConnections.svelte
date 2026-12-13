@@ -2,7 +2,7 @@
   /** 桌面端多房间连接：每个房间独立 EasyTier 实例、IP、状态和成员列表。 */
   import { sm } from './ServiceManager.svelte';
   import * as rust from '../rust/Api.svelte';
-  import { isAndroid } from '../utils/Platform.svelte';
+  import { isAndroid, isLinux } from '../utils/Platform.svelte';
 
   function intToIp(value) {
     const n = Number(value) >>> 0;
@@ -41,6 +41,16 @@
         if (needsNpcap && !(await sm.isNpcapReady())) throw new Error('Npcap 未就绪，请先完成驱动安装');
         const config = sm._buildServerConfig(room);
         if (isAndroid()) config.flag.noTun = true;
+        /* Linux 未授权 CAP_NET_ADMIN 时，EasyTier 建 TUN 必然失败：
+         * 提前给出可执行的授权指引，而不是让连接半途以晦涩错误失败。 */
+        if (isLinux() && !config.flag.noTun) {
+          const capability = await rust.tunCapabilityStatus().catch(() => null);
+          if (capability && capability.ok === false) {
+            throw new Error(
+              `缺少 TUN 权限：请以 sudo 运行 Stellaris，或执行 ${capability.hint || 'sudo setcap cap_net_admin,cap_net_raw+eip <程序路径>'} 后重启应用`
+            );
+          }
+        }
         session.instanceId = await rust.createServerWithId(config);
         return await this._waitUntilConnected(room.id);
       } catch (error) {

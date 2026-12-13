@@ -721,6 +721,12 @@ pub fn run() {
     // unwrap / expect 失败都会先经过这里再终止进程，现场不至于完全丢失。
     install_panic_hook();
 
+    // Linux / WebKitGTK：在部分显卡驱动与无 GPU 环境（虚拟机、远程会话）下，
+    // DMABUF 渲染路径会导致窗口黑屏或渲染进程随机崩溃 —— Tauri 官方建议在
+    // 进程最早期禁用。必须在 WebKit 初始化之前设置才生效。
+    #[cfg(target_os = "linux")]
+    std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+
     // Windows 下创建 Wintun TUN 适配器必须管理员权限。安装器虽以管理员
     // 安装（perMachine），但 RunAsUser 启动的应用本身是非提权的——
     // 没有这一步，连接房间时会确定性失败并提示“无法创建TUN”。
@@ -817,6 +823,7 @@ pub fn run() {
             commands::vpn_prepare,
             commands::vpn_start,
             commands::vpn_stop,
+            commands::tun_capability_status,
             set_close_minimize,
             destroy_tray,
             bg_write_begin,

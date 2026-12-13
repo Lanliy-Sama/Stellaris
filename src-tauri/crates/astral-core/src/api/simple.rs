@@ -89,6 +89,10 @@ pub fn cmd_log(msg: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(f, "[{:?}] {}", std::time::SystemTime::now(), msg);
     }
+    // Android 的临时目录不可写：文件分支会静默跳过，这里同步写一行 stderr，
+    // 经 RustStdoutStderr 进 logcat，adb 排查时才看得到命令链路。
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    safe_eprintln!("[cmd] {}", msg);
 }
 
 /// 启动时预热 tokio 运行时：close_server/create_server 首次访问 RT 的
@@ -569,7 +573,11 @@ pub fn create_server(
         cfg.set_hostname(Some(username));
         cfg.set_dhcp(enable_dhcp);
         for c in cidrs {
-            let _ = cfg.add_proxy_cidr(c.parse().unwrap(), None);
+            // 网段来自用户输入：解析失败要返回错误，unwrap 会在 panic = abort 下带走整个进程
+            let cidr = c
+                .parse()
+                .map_err(|e| format!("网段 {} 无效: {}", c, e))?;
+            let _ = cfg.add_proxy_cidr(cidr, None);
         }
         // forwards 恒为空（与原版 ServerConfigBuilder.build() 一致）；
         // 2.7 中端口转发属于网关运行时配置，单实例场景不使用。

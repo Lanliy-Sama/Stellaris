@@ -226,6 +226,51 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      # Linux 无头启动冒烟：用户无法在本机测试 Linux 端 —— 每次构建都在 CI 里
+      # 真实跑一次 deb 包（xvfb 虚拟显示），验证窗口正常创建、进程持续存活、
+      # 不静默退出（panic = abort）。截图一并上传，便于核对界面渲染。
+      - name: 🐧 Linux 无头启动冒烟（xvfb）
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          set -e
+          sudo apt-get install -y -q xvfb x11-utils imagemagick > /dev/null
+          DEB="$(ls src-tauri/target/release/bundle/deb/*.deb | head -n1)"
+          sudo apt-get install -y -q "$DEB" > /dev/null
+          PKG="$(basename "$DEB" | sed 's/_.*//')"
+          BIN="$(dpkg -L "$PKG" | grep -E '/usr/bin/' | head -n1)"
+          [ -x "$BIN" ] || { echo "::error::找不到可执行文件（$PKG）"; dpkg -L "$PKG" | head -n 30; exit 1; }
+          echo "已安装 $PKG，可执行文件: $BIN"
+          # DMABUF 禁用是应用内已做的（run() 入口）；此处为 xvfb 补齐 GL 与 X11 环境
+          export LIBGL_ALWAYS_SOFTWARE=1
+          export GDK_BACKEND=x11
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x860x24" \
+            "$BIN" > "$RUNNER_TEMP/linux-stdout.log" 2> "$RUNNER_TEMP/linux-stderr.log" &
+          APP_PID=$!
+          sleep 20
+          if ! kill -0 "$APP_PID" 2> /dev/null; then
+            echo "::error::Linux 端进程在 20 秒内退出（疑似启动崩溃）"
+            tail -n 40 "$RUNNER_TEMP/linux-stderr.log" || true
+            exit 1
+          fi
+          import -window root "$RUNNER_TEMP/linux-app.png" || echo "::warning::截图失败（进程存活检查已通过）"
+          kill "$APP_PID" 2> /dev/null || true
+          echo "== Linux 冒烟通过：进程存活满 20 秒 =="
+          {
+            echo "== stderr（若有）=="; tail -n 30 "$RUNNER_TEMP/linux-stderr.log" || true;
+            echo "== stdout（若有）=="; tail -n 20 "$RUNNER_TEMP/linux-stdout.log" || true;
+          } | tee "$RUNNER_TEMP/linux-smoke-report.txt"
+
+      - name: 📤 上传 Linux 冒烟诊断
+        if: matrix.platform == 'ubuntu-22.04'
+        uses: actions/upload-artifact@v4
+        with:
+          name: stellaris-linux-smoke
+          path: |
+            ${{ runner.temp }}/linux-app.png
+            ${{ runner.temp }}/linux-smoke-report.txt
+          if-no-files-found: warn
+          retention-days: 14
+
   # ---------------- Android ----------------
   android:
     name: android-arm64

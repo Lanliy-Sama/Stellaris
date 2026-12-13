@@ -49,10 +49,19 @@ class TauriVpnService : VpnService() {
     private var vpnInterface: ParcelFileDescriptor? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 进程被系统回收后若以 START_STICKY 重启，intent 为 null：既没有网络配置也没有
+        // 后端在读这个 TUN，留着只是一个孤儿设备 —— 直接停掉，由前端在重连时重新发起。
+        if (intent == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        // 上一次 startVpn 里的 onRevoke() 会把 self 置空；若服务实例被复用（onCreate 不再执行），
+        // 这里不重新登记，之后的状态查询 / 停止 / 事件都会因 self == null 而失效。
+        self = this
         try {
             startVpnForegroundService()
 
-            val args = intent?.getExtras()
+            val args = intent.extras
             ipv4Addr = args?.getString(IPV4_ADDR)
             routes = args?.getStringArray(ROUTES) ?: emptyArray()
             dns = args?.getString(DNS)
@@ -67,9 +76,14 @@ class TauriVpnService : VpnService() {
             onEstablished?.invoke(pfd.fd)
         } catch (e: Exception) {
             println("astral vpn start failed: ${e.message}")
+            // 经 startForegroundService 启动后必须尽快调用 startForeground，否则系统会
+            // 以 "did not then call Service.startForeground()" 终止应用；失败路径直接停服务。
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
             onEstablished?.invoke(-1)
         }
-        return START_STICKY
+        // 不做粘性重启：没有前端重新下发配置，重启出来的服务没有意义
+        return START_NOT_STICKY
     }
 
     override fun onCreate() {
@@ -159,7 +173,9 @@ class TauriVpnService : VpnService() {
             .setSession("Astral")
             .setBlocking(false)
 
-        val mtu = args?.getInt(MTU) ?: 1500
+        // extras 里存了 null 时 getInt 会得到 0：setMtu(0) 会抛异常，按未设置处理
+        val requestedMtu = args?.getInt(MTU, 0) ?: 0
+        val mtu = if (requestedMtu in 576..65535) requestedMtu else 1500
         val ipv4Addr = args?.getString(IPV4_ADDR) ?: "10.126.126.1/24"
         val dns = args?.getString(DNS)
         val routes = args?.getStringArray(ROUTES) ?: emptyArray()

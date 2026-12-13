@@ -86,6 +86,11 @@ export async function setTunFd(fd) {
   return tauriInvoke('set_tun_fd', { fd });
 }
 
+/** Linux：TUN 权限探测，返回 { ok, exe?, hint? }；未授权时 hint 给出可执行的授权命令 */
+export async function tunCapabilityStatus() {
+  return tauriInvoke('tun_capability_status');
+}
+
 /* ==================== 防火墙 / 跃点 ==================== */
 
 /** Windows 网卡跃点列表 [(名称, metric)] */
