@@ -1,6 +1,6 @@
 # Stellaris 移植规范（子代理必读）
 
-> **当前主开发目标（2026-12-18 起）：桌面端全量迁移到 GPUI，严格纯 Rust（见 §3b）。**
+> **当前主开发目标（2026-12-18 起）：全端（桌面 + 移动）统一迁移到 GPUI，严格纯 Rust，无 Kotlin 例外；移动端因 GPUI 支持尚不完整暂不参与构建，待支持成熟后加入（见 §3b）。**
 > 下文 §1/§2/§5 的 Tauri/Svelte 约定仅适用于“保留但不参与构建”的旧前端，作为视觉/功能参考，不再是构建目标。
 
 本仓库原将 Flutter 应用 Stellaris 的前端 1:1 移植到 Tauri 3 + Svelte 5 + Vite + JS（旧实现，保留作参考）。
@@ -44,11 +44,11 @@ src/
 
 ## 3b. GPUI 桌面前端（src-gpui/，主开发目标）
 
-- **用户决策（2026-12-18）**：桌面端全量移植到 GPUI；Android 暂缓；v1.0.4 搁置不发布；直接全量重写；编译+截图校准全走 GitHub Actions；同仓库 `src-gpui/` 新目录，共用 `astral-core`。
-- **语言硬约束**：整个项目必须是纯 Rust，不允许其他语言的依赖。边界：
-  - **桌面端：严格纯 Rust**（界面 `src-gpui/` + 业务 `astral-core` + 数据层 Rust SQLite）。
-  - **Android：放宽为 Rust + Kotlin**，其余语言（JS/Dart/其他）一律不允许。
-  - **旧 Tauri/Svelte/JS 前端：保留但不参与构建**，仅作视觉/功能参考；桌面 CI 不再构建它。
+- **用户决策（2026-12-18）**：全端（桌面 + 移动）全量移植到 GPUI；Android 暂缓；v1.0.4 搁置不发布；直接全量重写；编译+截图校准全走 GitHub Actions；同仓库 `src-gpui/` 新目录，共用 `astral-core`。
+- **语言硬约束**：整个项目必须是纯 Rust，不允许其他语言的依赖，**无 Kotlin 例外**。边界：
+  - **桌面 + 移动：统一严格纯 Rust**（界面 `src-gpui/` + 业务 `astral-core` + 数据层 Rust SQLite）；移动端与桌面端共用同一套 GPUI 代码。
+  - **移动端构建状态**：GPUI 目前仅部分支持移动端，移动端**暂不参与构建**；待上游支持成熟后再加入 CI 构建目标（代码先行，构建后补）。
+  - **旧 Tauri/Svelte/JS 前端 + Kotlin VPN 插件：保留但不参与构建**，仅作视觉/功能参考；CI 不再构建它们。
   - 数据层弃用 `tauri-plugin-sql`，改用 `rusqlite` 等纯 Rust SQLite。
 - **液态玻璃 v7 优化已停止**：不再迭代液态玻璃效果。
 - 工具链：`src-gpui/.cargo/config.toml` 与 Tauri 版同基线（nightly + Cranelift + `-Ctarget-cpu=x86-64-v4`），**不得修改**；GPUI / gpui_platform 均 `0.3.0`。
@@ -57,12 +57,12 @@ src/
   - 字体：直接 `include_bytes!` 复用 `public/fonts/MiSans-Regular.ttf` / `MiSans-Demibold.ttf`，与 Flutter/Tauri 同字形度量。
   - i18n：运行时读 `public/translations/{zh,en}.json`（170 键扁平），回退 zh。
   - 业务：`astral-core` 的 `api` 模块（18 个纯 Rust 函数）直接调用，无需经 Tauri IPC。
-- GPUI 无内置截图 API：CI 用 Xvfb（GLX + lavapipe 软件渲染）+ ImageMagick `import -window root` 外部抓屏；`gpui.yml` 负责编译/截图/产物上传。黑屏必须靠像素直方图/窗口树诊断，CI 绿灯不代表渲染正确。
+- GPUI 无内置截图 API：CI 用 Xvfb（GLX + lavapipe 软件渲染）+ ImageMagick `import` 外部抓屏；`gpui.yml` 负责编译/截图/产物上传。黑屏必须靠像素直方图/窗口树诊断，CI 绿灯不代表渲染正确。
 - 像素基准：`docs/specs/*.md`（源码核对版数值）+ `docs/screenshots/*.png`（Flutter 原版）。
 
 ## 4. 平台行为约定
 
-- **Android**：Tauri 3 必须在 `run()` 显式 `.runtime(tauri_runtime_wry::Wry::default())`（全平台，漏掉即 RuntimeNotConfigured 闪退）；`panic = "abort"` 下任何 unwrap/expect 都是致命点；同步命令在主线程执行，等 UI 线程回调 = 死锁。VPN 命令走 `vpn_call`（spawn_blocking），Kotlin 侧每个 `@Command` 必须恰好 resolve/reject 一次。构建验证靠 `.github/workflows/android-smoke.yml`（模拟器真实启动）。
+- **Android / 移动端**：目标为纯 Rust GPUI，共用 `src-gpui/` 同一套代码；GPUI 移动端支持尚不完整，**暂不参与构建**（旧 Tauri/Kotlin VPN 实现仅作参考，不再构建）。待上游 GPUI 移动端支持成熟后加入 CI。
 - **Linux**：`run()` 入口已禁用 WebKitGTK DMABUF；自启动走 XDG autostart；TUN 权限探测 `tun_capability_status` + 前端提示；构建验证靠 build.yml 的 xvfb 冒烟 + ui-preview.yml 截图。
 - **指令集基线是用户明确要求**：`src-tauri/.cargo/config.toml` 的 target-cpu / +lse 配置**不得修改**。
 
