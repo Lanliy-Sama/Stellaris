@@ -1,8 +1,9 @@
-name: 🧪 GPUI 重写（编译 + 单元测试 + 无头截图 + 像素校准）
+name: 🧪 GPUI 重写（编译 + 单元测试 + 应用内 GPU 读回截图 + 像素校准）
 
-# 唯一验证途径：编译 GPUI workspace，跑单元测试，在 Xvfb 下运行，抓屏并做像素统计。
+# 唯一验证途径：编译 GPUI workspace，跑单元测试，在 Xvfb 下运行应用，
+# 用应用内 WgpuHeadlessRenderer 把真实 Scene 读回为 PNG，再做像素直方图断言。
 # 与旧 Tauri 的 build.yml 完全隔离；本机不部署任何构建环境。
-# 关键：强制 wgpu GL 后端 + llvmpipe 软件渲染，否则 wgpu surface 不进 X framebuffer，截图全黑。
+# 注意：Xvfb/import 抓屏永远全黑（wgpu surface 不进 X framebuffer），已弃用。
 
 on:
   workflow_dispatch:
@@ -21,8 +22,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # 强制 wgpu 走 GL 后端（X11 下可被 import 抓到），并用 Mesa 软件渲染。
-  WGPU_BACKEND: gl
+  # 软件渲染稳定性辅助；真正的像素证据来自应用内 GPU readback，而非 X framebuffer。
   LIBGL_ALWAYS_SOFTWARE: "1"
   GALLIUM_DRIVER: llvmpipe
   MESA_GL_VERSION_OVERRIDE: "4.5"
@@ -49,7 +49,7 @@ jobs:
           key: gpui-rewrite-v1
           cache-on-failure: true
 
-      - name: 📦 安装 Linux 系统依赖（GPUI / Xvfb / 软件渲染 / 截图）
+      - name: 📦 安装 Linux 系统依赖（GPUI / Xvfb / 软件渲染 / 像素统计）
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -67,11 +67,12 @@ jobs:
       - name: ✅ 运行 workspace 单元测试（rusqlite / 业务逻辑，无需显示器）
         run: cargo test --workspace
 
-      - name: 🖥️ Xvfb 下运行并截图（含诊断 + 非黑断言）
+      - name: 🖥️ 应用内 GPU 读回截图 + 像素直方图断言
         run: |
           set -eo pipefail
           unset WAYLAND_DISPLAY || true
           export DISPLAY=:99
+          export GPUI_CAPTURE_PATH="$GITHUB_WORKSPACE/gpui-anchor.png"
           Xvfb :99 -screen 0 1280x860x24 +extension GLX +render -noreset \
             > "$RUNNER_TEMP/xvfb.log" 2>&1 &
           XVFB_PID=$!
@@ -79,60 +80,44 @@ jobs:
           BIN="$GITHUB_WORKSPACE/target/release/stellaris-ui"
           "$BIN" > "$RUNNER_TEMP/gpui.log" 2>&1 &
           APP_PID=$!
-          sleep 15
-          if ! kill -0 "$APP_PID" 2>/dev/null; then
-            echo "::error::GPUI 进程提前退出"
-            cat "$RUNNER_TEMP/gpui.log" || true
-            kill "$XVFB_PID" 2>/dev/null || true
-            exit 1
-          fi
-          echo "GPUI 进程存活 pid=$APP_PID"
+          echo "GPUI 进程 pid=$APP_PID，等待应用内读回 PNG ..."
+
+          # 等待应用写出截图（最多 60 秒），而非等待进程退出（进程会持续运行）。
+          CAPTURED=0
+          for _ in $(seq 1 60); do
+            if [ -s "$GPUI_CAPTURE_PATH" ]; then CAPTURED=1; break; fi
+            if ! kill -0 "$APP_PID" 2>/dev/null; then break; fi
+            sleep 1
+          done
           echo "----- gpui.log -----"
           cat "$RUNNER_TEMP/gpui.log" || true
           echo "----- window tree -----"
           xwininfo -root -tree > "$GITHUB_WORKSPACE/gpui-window-tree.txt" 2>&1 || true
           cat "$GITHUB_WORKSPACE/gpui-window-tree.txt" || true
 
-          # 多策略抓屏：先 root，再具体窗口（按 1280x860 几何找 GPUI 窗口）。
-          CAPTURE_OK=0
-          STRATEGY=""
-          PNG="$GITHUB_WORKSPACE/gpui-anchor.png"
-          check_png() {
-            local f="$1"
-            local c
-            c=$(convert "$f" -format "%k" info: 2>/dev/null || echo 0)
-            if [ "$c" -gt 1 ]; then return 0; fi
-            return 1
-          }
-          echo "----- capture strategy 1: root -----"
-          if import -window root "$PNG" 2>/dev/null && check_png "$PNG"; then
-            CAPTURE_OK=1; STRATEGY="root"
-          fi
-          if [ "$CAPTURE_OK" -eq 0 ]; then
-            echo "----- capture strategy 2: specific window ----"
-            WID=$(xwininfo -root -tree 2>/dev/null | awk '/1280x860/ {print $1; exit}' || true)
-            echo "window id = $WID"
-            if [ -n "$WID" ] && import -window "$WID" "$PNG" 2>/dev/null && check_png "$PNG"; then
-              CAPTURE_OK=1; STRATEGY="window:$WID"
-            fi
-          fi
-          if [ "$CAPTURE_OK" -eq 0 ]; then
-            echo "所有抓屏策略均得到单色(黑)图像，wgpu surface 未进入 X framebuffer"
-          fi
-          echo "capture_ok=$CAPTURE_OK strategy=$STRATEGY" | tee "$GITHUB_WORKSPACE/gpui-capture.txt"
-
-          echo "----- png info -----"
-          identify "$PNG" 2>/dev/null || true
-          echo "----- pixel stats -----"
-          convert "$PNG" -format \
-            "colors=%k mean=%[fx:mean] min=%[fx:minima] max=%[fx:maxima]\n" info: \
-            | tee "$GITHUB_WORKSPACE/gpui-pixel-stats.txt"
-
           kill "$APP_PID" 2>/dev/null || true
           kill "$XVFB_PID" 2>/dev/null || true
 
-          if [ "$CAPTURE_OK" -ne 1 ]; then
-            echo "::error::无头截图失败：画面为单色（黑屏）。详见 gpui.log / xwininfo 产物。"
+          if [ "$CAPTURED" -ne 1 ]; then
+            echo "::error::应用未写出 GPU 读回截图，详见 gpui.log"
+            exit 1
+          fi
+
+          echo "----- png info -----"
+          identify "$GPUI_CAPTURE_PATH" 2>/dev/null || true
+          echo "----- pixel stats -----"
+          convert "$GPUI_CAPTURE_PATH" -format \
+            "colors=%k mean=%[fx:mean] min=%[fx:minima] max=%[fx:maxima]\n" info: \
+            | tee "$GITHUB_WORKSPACE/gpui-pixel-stats.txt"
+
+          COLORS=$(convert "$GPUI_CAPTURE_PATH" -format "%k" info: 2>/dev/null || echo 0)
+          MEAN=$(convert "$GPUI_CAPTURE_PATH" -format "%[fx:mean]" info: 2>/dev/null || echo 0)
+          echo "capture=in-app-gpu-readback colors=$COLORS mean=$MEAN" \
+            | tee "$GITHUB_WORKSPACE/gpui-capture.txt"
+
+          # 应用内读回会丢失文字（headless renderer 用独立 atlas），但几何底色/边框仍会渲染。
+          if [ "$COLORS" -le 1 ] || [ "$(echo "$MEAN <= 0" | bc -l)" -eq 1 ]; then
+            echo "::error::GPU 读回截图为单色/全黑，像素校准失败"
             exit 1
           fi
 
