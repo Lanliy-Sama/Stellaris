@@ -1,0 +1,149 @@
+name: 🧪 GPUI 重写（编译 + 无头截图 + 像素校准）
+
+# 唯一验证途径：编译 GPUI workspace，在 Xvfb 下运行，抓屏并做像素统计。
+# 与旧 Tauri 的 build.yml 完全隔离；本机不部署任何构建环境。
+# 关键：强制 wgpu GL 后端 + llvmpipe 软件渲染，否则 wgpu surface 不进 X framebuffer，截图全黑。
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'Cargo.toml'
+      - '.cargo/**'
+      - 'crates/**'
+      - 'public/fonts/**'
+      - '.github/workflows/gpui.yml'
+
+concurrency:
+  group: gpui-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 强制 wgpu 走 GL 后端（X11 下可被 import 抓到），并用 Mesa 软件渲染。
+  WGPU_BACKEND: gl
+  LIBGL_ALWAYS_SOFTWARE: "1"
+  GALLIUM_DRIVER: llvmpipe
+  MESA_GL_VERSION_OVERRIDE: "4.5"
+
+jobs:
+  anchor:
+    name: gpui-anchor-linux
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+
+    steps:
+      - name: 🛠️ 检出代码
+        uses: actions/checkout@v4
+
+      - name: 🦀 安装 nightly + Cranelift 后端（与 Tauri 版一致）
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rustc-codegen-cranelift-preview
+
+      - name: 🧰 缓存 Rust 构建
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: Cargo.toml -> target
+          key: gpui-rewrite-v1
+          cache-on-failure: true
+
+      - name: 📦 安装 Linux 系统依赖（GPUI / Xvfb / 软件渲染 / 截图）
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config libfontconfig-dev \
+            libwayland-dev libxkbcommon-dev libxcb1-dev \
+            libxkbcommon-x11-dev libvulkan1 \
+            mesa-vulkan-drivers libgl1-mesa-dri libegl1 libgles2 \
+            xvfb x11-utils imagemagick xdotool
+          echo "Vulkan ICDs:"
+          ls -l /usr/share/vulkan/icd.d/ || true
+
+      - name: 🔨 编译 GPUI workspace
+        run: cargo build --release
+
+      - name: 🖥️ Xvfb 下运行并截图（含诊断 + 非黑断言）
+        run: |
+          set -eo pipefail
+          unset WAYLAND_DISPLAY || true
+          export DISPLAY=:99
+          Xvfb :99 -screen 0 1280x860x24 +extension GLX +render -noreset \
+            > "$RUNNER_TEMP/xvfb.log" 2>&1 &
+          XVFB_PID=$!
+          sleep 2
+          BIN="$GITHUB_WORKSPACE/target/release/stellaris-ui"
+          "$BIN" > "$RUNNER_TEMP/gpui.log" 2>&1 &
+          APP_PID=$!
+          sleep 15
+          if ! kill -0 "$APP_PID" 2>/dev/null; then
+            echo "::error::GPUI 进程提前退出"
+            cat "$RUNNER_TEMP/gpui.log" || true
+            kill "$XVFB_PID" 2>/dev/null || true
+            exit 1
+          fi
+          echo "GPUI 进程存活 pid=$APP_PID"
+          echo "----- gpui.log -----"
+          cat "$RUNNER_TEMP/gpui.log" || true
+          echo "----- window tree -----"
+          xwininfo -root -tree > "$GITHUB_WORKSPACE/gpui-window-tree.txt" 2>&1 || true
+          cat "$GITHUB_WORKSPACE/gpui-window-tree.txt" || true
+
+          # 多策略抓屏：先 root，再具体窗口（按 1280x860 几何找 GPUI 窗口）。
+          CAPTURE_OK=0
+          STRATEGY=""
+          PNG="$GITHUB_WORKSPACE/gpui-anchor.png"
+          check_png() {
+            local f="$1"
+            local c
+            c=$(convert "$f" -format "%k" info: 2>/dev/null || echo 0)
+            if [ "$c" -gt 1 ]; then return 0; fi
+            return 1
+          }
+          echo "----- capture strategy 1: root -----"
+          if import -window root "$PNG" 2>/dev/null && check_png "$PNG"; then
+            CAPTURE_OK=1; STRATEGY="root"
+          fi
+          if [ "$CAPTURE_OK" -eq 0 ]; then
+            echo "----- capture strategy 2: specific window ----"
+            WID=$(xwininfo -root -tree 2>/dev/null | awk '/1280x860/ {print $1; exit}' || true)
+            echo "window id = $WID"
+            if [ -n "$WID" ] && import -window "$WID" "$PNG" 2>/dev/null && check_png "$PNG"; then
+              CAPTURE_OK=1; STRATEGY="window:$WID"
+            fi
+          fi
+          if [ "$CAPTURE_OK" -eq 0 ]; then
+            echo "所有抓屏策略均得到单色(黑)图像，wgpu surface 未进入 X framebuffer"
+          fi
+          echo "capture_ok=$CAPTURE_OK strategy=$STRATEGY" | tee "$GITHUB_WORKSPACE/gpui-capture.txt"
+
+          echo "----- png info -----"
+          identify "$PNG" 2>/dev/null || true
+          echo "----- pixel stats -----"
+          convert "$PNG" -format \
+            "colors=%k mean=%[fx:mean] min=%[fx:minima] max=%[fx:maxima]\n" info: \
+            | tee "$GITHUB_WORKSPACE/gpui-pixel-stats.txt"
+
+          kill "$APP_PID" 2>/dev/null || true
+          kill "$XVFB_PID" 2>/dev/null || true
+
+          if [ "$CAPTURE_OK" -ne 1 ]; then
+            echo "::error::无头截图失败：画面为单色（黑屏）。详见 gpui.log / xwininfo 产物。"
+            exit 1
+          fi
+
+      - name: 📤 上传截图与日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-anchor
+          path: |
+            gpui-anchor.png
+            gpui-window-tree.txt
+            gpui-capture.txt
+            gpui-pixel-stats.txt
+            ${{ runner.temp }}/gpui.log
+            ${{ runner.temp }}/xvfb.log
+          if-no-files-found: warn
+          retention-days: 14
