@@ -2,9 +2,7 @@ name: Reset main for GPUI rewrite (one-shot)
 
 # One-shot maintenance workflow: wipes every file from main in a single commit
 # and writes a fresh README. The full Tauri tree is preserved on the `tauri` branch.
-# Triggered manually via workflow_dispatch; can be deleted after it runs.
-
-on:
+"on":
   workflow_dispatch:
 
 concurrency:
