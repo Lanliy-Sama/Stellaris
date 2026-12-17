@@ -1,19 +1,21 @@
-# 依赖与构建产物
+# dependencies and build output
 node_modules/
 dist/
 src-tauri/target/
 src-tauri/gen/
 src-tauri/gen/schemas/
+src-gpui/target/
+gpui-anchor.png
 
-# 本地 Npcap SDK（CI 会自动下载，本地可解压到此处）
+# local Npcap SDK
 third_party/
 
-# 日志与临时文件
+# logs and temp
 *.log
 npm-debug.log*
 .vite/
 
-# 编辑器与系统
+# editor and OS
 .vscode/
 .idea/
 .DS_Store

@@ -1,0 +1,76 @@
+name: GPUI Anchor (compile + headless screenshot)
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  push:
+    branches:
+      - main
+    paths:
+      - 'src-gpui/**'
+      - '.github/workflows/gpui.yml'
+
+concurrency:
+  group: gpui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  anchor:
+    name: gpui-anchor-linux
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install nightly + Cranelift
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rustc-codegen-cranelift-preview
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-gpui -> target
+          key: gpui-v1
+      - name: Install Linux deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config libfontconfig-dev \
+            libwayland-dev libxkbcommon-dev libxcb1-dev \
+            libxkbcommon-x11-dev libvulkan1 \
+            xvfb x11-utils imagemagick
+      - name: Build GPUI anchor
+        working-directory: src-gpui
+        run: cargo build --release
+      - name: Run under Xvfb and screenshot
+        run: |
+          set -eo pipefail
+          export DISPLAY=:99
+          Xvfb :99 -screen 0 1280x860x24 -nolisten tcp > "$RUNNER_TEMP/xvfb.log" 2>&1 &
+          XVFB_PID=$!
+          sleep 2
+          BIN="$GITHUB_WORKSPACE/src-gpui/target/release/stellaris-gpui"
+          "$BIN" > "$RUNNER_TEMP/gpui.log" 2>&1 &
+          APP_PID=$!
+          sleep 10
+          if ! kill -0 "$APP_PID" 2>/dev/null; then
+            echo "::error::GPUI process exited early"
+            cat "$RUNNER_TEMP/gpui.log"
+            kill "$XVFB_PID" 2>/dev/null || true
+            exit 1
+          fi
+          echo "GPUI alive pid=$APP_PID"
+          import -window root "$GITHUB_WORKSPACE/gpui-anchor.png"
+          identify "$GITHUB_WORKSPACE/gpui-anchor.png"
+          kill "$APP_PID" 2>/dev/null || true
+          kill "$XVFB_PID" 2>/dev/null || true
+      - name: Upload screenshot and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-anchor
+          path: |
+            gpui-anchor.png
+            ${{ runner.temp }}/gpui.log
+          if-no-files-found: warn
+          retention-days: 14
