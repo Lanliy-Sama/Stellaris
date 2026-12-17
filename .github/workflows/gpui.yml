@@ -1,6 +1,6 @@
-name: 🧪 GPUI 重写（编译 + 无头截图 + 像素校准）
+name: 🧪 GPUI 重写（编译 + 单元测试 + 无头截图 + 像素校准）
 
-# 唯一验证途径：编译 GPUI workspace，在 Xvfb 下运行，抓屏并做像素统计。
+# 唯一验证途径：编译 GPUI workspace，跑单元测试，在 Xvfb 下运行，抓屏并做像素统计。
 # 与旧 Tauri 的 build.yml 完全隔离；本机不部署任何构建环境。
 # 关键：强制 wgpu GL 后端 + llvmpipe 软件渲染，否则 wgpu surface 不进 X framebuffer，截图全黑。
 
@@ -63,6 +63,9 @@ jobs:
 
       - name: 🔨 编译 GPUI workspace
         run: cargo build --release
+
+      - name: ✅ 运行 workspace 单元测试（rusqlite / 业务逻辑，无需显示器）
+        run: cargo test --workspace
 
       - name: 🖥️ Xvfb 下运行并截图（含诊断 + 非黑断言）
         run: |
