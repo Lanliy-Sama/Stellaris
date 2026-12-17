@@ -1,7 +1,10 @@
-//! 纯 Rust 业务层。阶段 3 从 tauri 分支导入 astral-core 的真实实现。
-//! 当前仅作 workspace 骨架占位，不含 Tauri IPC / WebKit / JS 依赖。
+//! 纯 Rust 业务层：i18n、主题令牌、以及从 tauri 分支导入的 astral-core 真实 API。
+//! 不含 Tauri IPC / WebKit / JS 依赖。
 
-/// 占位函数，阶段 3 替换为真实业务 API。
+pub mod i18n;
+pub mod theme;
+
+/// 兼容旧骨架的占位函数；阶段 3 导入真实 API 后可移除。
 pub fn placeholder() -> &'static str {
     "stellaris-core"
 }
