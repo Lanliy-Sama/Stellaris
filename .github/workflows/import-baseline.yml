@@ -1,0 +1,50 @@
+name: Import GPUI baseline assets (one-shot)
+
+# One-shot maintenance workflow: copies the pixel-alignment baseline assets
+# from the `tauri` branch into main. Self-deletes after committing.
+# Binary fonts/screenshots cannot be transferred via MCP text tools, so git does it.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/import-baseline.yml'
+
+concurrency:
+  group: import-baseline
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout main with full history
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Copy baseline assets from tauri branch
+        run: |
+          set -eo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin tauri --no-tags
+          git checkout origin/tauri -- \
+            docs/specs \
+            docs/screenshots \
+            docs/PORTING.md \
+            docs/MOBILE.md \
+            docs/EASYTIER-VERSION.md \
+            public/fonts \
+            public/translations \
+            public/icons
+          # Self-delete: keep main free of maintenance-only workflows
+          git rm -f .github/workflows/import-baseline.yml
+          git add -A
+          echo "---- staged files ----"
+          git diff --cached --stat | tail -n 50
+          git commit -m "chore: import pixel-alignment baseline assets from tauri branch"
+          git push origin HEAD:main
