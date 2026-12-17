@@ -1,0 +1,5 @@
+[package]
+name = "stellaris-db"
+version.workspace = true
+edition.workspace = true
+description = "rusqlite persistence layer (tables/CRUD implemented in phase 3)"
