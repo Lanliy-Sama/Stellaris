@@ -43,11 +43,12 @@ pub fn get_locale() -> &'static str {
 /// 查表并按当前语言 → zh → key 回退。
 fn lookup(key: &str) -> String {
     let (zh, en) = maps();
-    let primary = if get_locale() == "en" { en } else { zh };
+    let locale = get_locale();
+    let primary = if locale == "en" { en } else { zh };
     if let Some(value) = primary.get(key) {
         return value.clone();
     }
-    if get_locale() != "zh" {
+    if locale != "zh" {
         if let Some(value) = zh.get(key) {
             return value.clone();
         }
@@ -75,9 +76,15 @@ pub fn tr(key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
-    fn reset(locale: &str) {
+    // set_locale 改的是全局状态，测试并行会互相干扰，用锁串行化。
+    static LOCALE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn locked(locale: &str) -> std::sync::MutexGuard<'static, ()> {
+        let guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         set_locale(locale);
+        guard
     }
 
     #[test]
@@ -92,30 +99,30 @@ mod tests {
 
     #[test]
     fn default_locale_is_zh() {
-        reset("zh");
+        let _g = locked("zh");
         assert_eq!(get_locale(), "zh");
         assert_eq!(tr("firewall"), "防火墙");
     }
 
     #[test]
     fn english_locale_translates() {
-        reset("en");
+        let _g = locked("en");
         assert_eq!(tr("firewall"), "Firewall");
         assert_eq!(tr("nav_home"), "Home");
     }
 
     #[test]
     fn unknown_locale_falls_back_to_zh() {
-        reset("fr");
+        let _g = locked("fr");
         assert_eq!(get_locale(), "zh");
         assert_eq!(tr("firewall"), "防火墙");
     }
 
     #[test]
     fn placeholders_are_replaced() {
-        reset("zh");
+        let _g = locked("zh");
         assert_eq!(t("leave_room", &[("name", "Alice")]), "退出 Alice");
-        reset("en");
+        set_locale("en");
         assert_eq!(t("leave_room", &[("name", "Alice")]), "Leave Alice");
         assert_eq!(
             t("listen_invite_title", &[("name", "Bob")]),
@@ -125,7 +132,7 @@ mod tests {
 
     #[test]
     fn missing_key_returns_key() {
-        reset("en");
+        let _g = locked("en");
         assert_eq!(tr("definitely_not_a_key"), "definitely_not_a_key");
     }
 }
