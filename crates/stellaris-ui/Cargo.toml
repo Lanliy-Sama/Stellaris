@@ -1,0 +1,11 @@
+[package]
+name = "stellaris-ui"
+version.workspace = true
+edition.workspace = true
+description = "Stellaris pure-Rust GPUI frontend (desktop + shared mobile code)"
+
+[dependencies]
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
+stellaris-core = { path = "../stellaris-core" }
+stellaris-db = { path = "../stellaris-db" }
