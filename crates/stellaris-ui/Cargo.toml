@@ -9,5 +9,9 @@ description = "Stellaris pure-Rust GPUI frontend (desktop + shared mobile code)"
 gpui = { version = "0.3.0", features = ["bench-support", "test-support"] }
 gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
 gpui_renderer_wgpu = { version = "0.3.0", features = ["bench-support", "test-support"] }
+# 与 gpui 0.3.0 统一到同一 image 0.25.x；png feature 供读回 RgbaImage 保存为 PNG。
+image = { version = "0.25", default-features = false, features = ["png"] }
+# WgpuHeadlessRenderer::render_scene_to_image 返回 anyhow::Result。
+anyhow = "1"
 stellaris-core = { path = "../stellaris-core" }
 stellaris-db = { path = "../stellaris-db" }

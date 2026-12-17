@@ -3,10 +3,12 @@
 //! 阶段日志用于 CI 诊断：确认 app 初始化 / 字体 / 窗口 / render 是否真的跑起来。
 
 use gpui::{
-    App, AppContext, Bounds, Context, IntoElement, ParentElement, QuitMode, Render, SharedString,
-    Styled, TaskExt, Window, WindowBounds, WindowOptions, div, px, size,
+    App, AppContext, Bounds, Context, DevicePixels, IntoElement, ParentElement, QuitMode, Render,
+    SharedString, Size, Styled, Window, WindowBounds, WindowOptions, div, px, size,
 };
+use gpui::PlatformHeadlessRenderer;
 use gpui_platform::application;
+use gpui_renderer_wgpu::WgpuHeadlessRenderer;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// render 只打印一次，避免刷屏。
@@ -135,7 +137,7 @@ fn main() {
             }
 
             let bounds = Bounds::centered(None, size(px(1280.0), px(860.0)), cx);
-            cx.open_window(
+            let window_task = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
@@ -145,10 +147,49 @@ fn main() {
                         title: "User info".into(),
                     })
                 },
-            )
-            .detach_and_log_err(cx);
+            );
             eprintln!("[gpui-anchor] window open requested");
             cx.activate(true);
+
+            // CI 无头像素验证：等窗口就绪后用应用内 GPU 读回把真实 Scene 存为 PNG。
+            // 目标路径由 GPUI_CAPTURE_PATH 提供（CI 中指向仓库根 gpui-anchor.png）；
+            // 未设置时跳过截图（正常桌面使用不走此分支）。
+            if let Ok(capture_path) = std::env::var("GPUI_CAPTURE_PATH") {
+                eprintln!("[gpui-anchor] capture requested -> {capture_path}");
+                cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+                    let handle = match window_task.await {
+                        Ok(handle) => handle,
+                        Err(error) => {
+                            eprintln!("[gpui-anchor] window task error: {error:#}");
+                            return;
+                        }
+                    };
+                    eprintln!("[gpui-anchor] window ready, drawing scene");
+                    let capture_result = cx.update_window(handle.into(), |_root, window, app| {
+                        // 产出真实帧并读取已渲染场景（bench-support）。
+                        let _ = window.draw(app);
+                        let scene = window.rendered_scene();
+                        let scale = window.scale_factor();
+                        let vp = window.viewport_size();
+                        let capture_size = Size {
+                            width: DevicePixels((f32::from(vp.width) * scale) as i32),
+                            height: DevicePixels((f32::from(vp.height) * scale) as i32),
+                        };
+                        // headless renderer 用独立 atlas，文字会被丢弃，但几何/底色完整，
+                        // 足够做非黑像素断言；文字走 painted_quads 场景级验证（后续里程碑）。
+                        let mut renderer = WgpuHeadlessRenderer::new()?;
+                        let image = renderer.render_scene_to_image(scene, capture_size)?;
+                        image.save(&capture_path)?;
+                        Ok::<(), anyhow::Error>(())
+                    });
+                    match capture_result {
+                        Ok(Ok(())) => eprintln!("[gpui-anchor] capture saved: {capture_path}"),
+                        Ok(Err(error)) => eprintln!("[gpui-anchor] capture failed: {error:#}"),
+                        Err(error) => eprintln!("[gpui-anchor] update_window error: {error:#}"),
+                    }
+                })
+                .detach();
+            }
         });
     eprintln!("[gpui-anchor] run returned");
 }
