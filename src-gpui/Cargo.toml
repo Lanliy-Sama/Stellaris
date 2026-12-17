@@ -1,9 +1,0 @@
-[package]
-name = "stellaris-gpui"
-version = "0.1.0"
-edition = "2021"
-description = "Stellaris GPUI desktop frontend (coexists with Tauri, shares astral-core)"
-
-[dependencies]
-gpui = "0.3.0"
-gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
