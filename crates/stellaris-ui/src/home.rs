@@ -252,7 +252,7 @@ fn masonry(tiles: Vec<AnyElement>, columns: usize, span: usize, gap: f32) -> imp
                         px(margin + best_top),
                     );
                 // 卡片投影：按实测尺寸生成 CSS box-shadow 图层（SVG 高斯模糊）。
-                let shadow = widgets::box_shadow_svg(
+                let mut shadow = widgets::box_shadow_svg(
                     width,
                     height,
                     8.0,
