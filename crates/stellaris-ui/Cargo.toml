@@ -17,3 +17,5 @@ anyhow = "1"
 serde_json = "1.0.157"
 stellaris-core = { path = "../stellaris-core" }
 stellaris-db = { path = "../stellaris-db" }
+astral-core = { path = "../astral-core" }
+tokio = { version = "1.39.2", features = ["rt", "time"] }
