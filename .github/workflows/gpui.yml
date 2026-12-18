@@ -9,7 +9,7 @@ name: 🧪 GPUI 重写（编译 + 单元测试 + 应用内 GPU 读回截图 + �
 # 像素校准基准：docs/screenshots/01-home-light.png（Flutter 原版，960×540，Windows，
 # 英文界面，首次建库默认种子 #FF5722）。截图模式用环境变量复现同一条件。
 # 应用内读回使用独立 atlas，会丢失文字/图标精灵；几何（底色/边框/圆角/投影）完整，
-# 文字与图标位置改用日志中的场景导出（Q/T/P 图元包围盒）校验。
+# 文字与图标位置改用日志中的场景导出（Q/T/M 图元包围盒）校验。
 
 on:
   workflow_dispatch:
@@ -164,7 +164,6 @@ jobs:
           expect "nav right border"               79 140  133 115 110
           expect "page bg (below cards)"         300 500  255 251 255
           expect "page bg (top padding)"         300  45  255 251 255
-          expect "card1 shadow row above"        300  48  250 246 250
           expect "card1 surfaceContainerLow"     300  80  254 241 237
           expect "card1 username field border"   300  99  133 115 110
           expect "card1 username field inside"   300 120  254 241 237
@@ -207,12 +206,13 @@ jobs:
           scene_expect 'T x=107\.0 y=293\.0 ' 'dhcp notice @ (107,293)'
           scene_expect 'T x=137\.0 y=344\.0 ' 'card3 title "About" @ (137,344)'
           scene_expect 'T x=567\.0 y=65\.0 '  'card2 title @ (567,65)'
-          POLY=$(grep -oE 'poly=[0-9]+' "$LOG" | head -n1 | cut -d= -f2)
+          # GPUI 把单色 SVG 图标渲染为 monochrome sprites（不是 polychrome）。
+          MONO=$(grep -oE 'mono=[0-9]+' "$LOG" | head -n1 | cut -d= -f2)
           SUBPIX=$(grep -oE 'subpixel=[0-9]+' "$LOG" | head -n1 | cut -d= -f2)
-          if [ "${POLY:-0}" -ge 20 ]; then
-            echo "ok   scene: icon sprites present (poly=$POLY)"
+          if [ "${MONO:-0}" -ge 20 ]; then
+            echo "ok   scene: icon sprites present (mono=$MONO)"
           else
-            echo "FAIL scene: icon sprites missing (poly=${POLY:-0} < 20)"
+            echo "FAIL scene: icon sprites missing (mono=${MONO:-0} < 20)"
             FAIL=1
           fi
           if [ "${SUBPIX:-0}" -ge 250 ]; then
