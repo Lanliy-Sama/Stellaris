@@ -1,0 +1,72 @@
+name: "🔧 one-shot — 从 tauri 分支导入 astral-core 网络核心"
+
+# 一次性导入：把 tauri 分支的 src-tauri/crates/astral-core（纯 Rust 网络核心，
+# 无 Tauri 依赖）原样搬到 crates/astral-core，加入 workspace，并让 stellaris-ui 依赖它。
+# 同时迁移旧版必须的 Cranelift 兼容补丁（zmij）与 release profile。
+# 用 git 直接搬运，避免手工转抄 130KB 源码；同一提交中删除本工作流。
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/import-core.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    name: import-astral-core
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+
+    steps:
+      - name: 🛠️ 检出代码（含历史，便于读取 tauri 分支）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 📦 搬运 astral-core 并接入 workspace
+        run: |
+          set -euo pipefail
+          git fetch origin tauri
+          git checkout origin/tauri -- src-tauri/crates/astral-core
+          git mv src-tauri/crates/astral-core crates/astral-core
+          rmdir src-tauri/crates src-tauri 2>/dev/null || true
+
+          # workspace 成员
+          sed -i 's|    "crates/stellaris-db",|    "crates/stellaris-db",\n    "crates/astral-core",|' Cargo.toml
+          # Cranelift 兼容补丁：serde_json 的 zmij 浮点后端在 Cranelift 下会触发陷阱，
+          # 必须重定向到 Easytier 分支里打补丁的标量版 fork（见旧版 src-tauri/Cargo.toml）。
+          cat >> Cargo.toml <<'EOF'
+
+[profile.release]
+codegen-units = 1
+lto = false
+opt-level = "s"
+panic = "abort"
+strip = true
+
+[patch.crates-io]
+zmij = { git = "https://github.com/Lanliy-Sama/Stellaris", branch = "Easytier" }
+EOF
+          # stellaris-ui 依赖网络核心 + tokio（桥接层需要）
+          sed -i 's|stellaris-db = { path = "../stellaris-db" }|stellaris-db = { path = "../stellaris-db" }\n# 纯 Rust 网络核心（EasyTier 实例管理 / 防火墙 / 魔法墙等），自 tauri 分支原样导入。\nastral-core = { path = "../astral-core" }\ntokio = { version = "1.39.2", features = ["rt", "time"] }|' crates/stellaris-ui/Cargo.toml
+
+          echo "----- Cargo.toml -----"
+          cat Cargo.toml
+          echo "----- stellaris-ui/Cargo.toml -----"
+          cat crates/stellaris-ui/Cargo.toml
+          echo "----- astral-core files -----"
+          find crates/astral-core -type f | sort
+
+      - name: 📤 提交并删除本工作流
+        run: |
+          set -euo pipefail
+          git config user.name "Lanliy(AI Edtion)"
+          git config user.email "lanliysama@gmail.com"
+          git add -A
+          git rm -q .github/workflows/import-core.yml
+          git commit -m "feat(core): import astral-core network core from tauri branch (zmij patch + release profile)"
+          git push
