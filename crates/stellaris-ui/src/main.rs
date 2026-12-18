@@ -11,11 +11,12 @@ mod icons;
 mod platform;
 mod scene_dump;
 mod shell;
+mod state;
 mod symbols;
 mod theme;
 mod widgets;
 
-use crate::home::HomeState;
+use crate::state::AppState;
 use gpui::{
     App, AppContext, Bounds, DevicePixels, PlatformHeadlessRenderer, QuitMode, Size, WindowBounds,
     WindowOptions, px, size,
@@ -52,13 +53,16 @@ fn main() {
                     i18n::set_locale(lang);
                 }
             }
-            // 首次建库默认主题：种子 #FF5722；CI 截图固定亮色。
-            let seed =
-                std::env::var("STELLARIS_THEME_SEED").unwrap_or_else(|_| "#FF5722".to_owned());
-            let dark = std::env::var("STELLARIS_THEME_DARK")
-                .map(|v| v == "1")
-                .unwrap_or(false);
-            theme::init(&seed, dark);
+            // 可选的主题覆盖（截图/调试用）：先于此处的 init 生效，数据库里的设置不再覆盖。
+            if let Ok(seed) = std::env::var("STELLARIS_THEME_SEED") {
+                let dark = std::env::var("STELLARIS_THEME_DARK")
+                    .map(|v| v == "1")
+                    .unwrap_or(false);
+                theme::init(&seed, dark);
+            }
+
+            // 全局状态：从安装目录 /data/astral.db 装载（首次建库写入默认主题/网络配置）。
+            let app_state = cx.new(|_| AppState::load());
 
             let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
             let window_task = cx.open_window(
@@ -66,7 +70,7 @@ fn main() {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
                 },
-                |_, cx| cx.new(|cx| shell::Shell::new(HomeState::default(), cx)),
+                |_, cx| cx.new(|cx| shell::Shell::new(app_state.clone(), cx)),
             );
             eprintln!("[stellaris] window open requested");
             cx.activate(true);
@@ -101,7 +105,7 @@ fn main() {
                             scale
                         );
                         // headless renderer 用独立 atlas：文字/图标精灵会被丢弃，但底色、
-                        // 边框、圆角、阴影等几何完整，足以做区域像素断言。
+                        // 边框、圆角、投影等几何完整，足以做区域像素断言。
                         let mut renderer = WgpuHeadlessRenderer::new()?;
                         let image = renderer.render_scene_to_image(scene, capture_size)?;
                         image.save(&capture_path)?;
