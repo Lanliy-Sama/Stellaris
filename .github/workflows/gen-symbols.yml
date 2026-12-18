@@ -1,4 +1,4 @@
-name: 🔧 one-shot: 生成 Material Symbols 字形路径
+name: "🔧 one-shot — 生成 Material Symbols 字形路径"
 
 # 一次性代码生成：从仓库自带的 public/fonts/material-symbols-outlined.woff2 提取
 # Material Symbols 字形（wght 400 / GRAD 0 / opsz 24，FILL 0/1 两套），写成
@@ -34,8 +34,8 @@ jobs:
         run: |
           set -euo pipefail
           pip install --quiet fonttools brotli
-          python - <<'PY'
-          import io, sys
+          cat > /tmp/gen_symbols.py <<'PY'
+          import io
           from fontTools.ttLib import TTFont
           from fontTools.varLib.instancer import instantiateVariableFont
           from fontTools.pens.svgPathPen import SVGPathPen
@@ -118,6 +118,7 @@ jobs:
               fh.write('\n'.join(lines) + '\n')
           print('generated', len(filled), 'filled +', len(outlined), 'outlined ->', OUT)
           PY
+          python /tmp/gen_symbols.py
 
       - name: 📤 提交产物并删除本工作流
         run: |
