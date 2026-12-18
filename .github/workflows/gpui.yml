@@ -1,9 +1,14 @@
 name: 🧪 GPUI 重写（编译 + 单元测试 + 应用内 GPU 读回截图 + 像素校准）
 
 # 唯一验证途径：编译 GPUI workspace，跑单元测试，在 Xvfb 下运行应用，
-# 用应用内 WgpuHeadlessRenderer 把真实 Scene 读回为 PNG，再做像素直方图断言。
+# 用应用内 WgpuHeadlessRenderer 把真实 Scene 读回为 PNG，再做像素断言。
 # 与旧 Tauri 的 build.yml 完全隔离；本机不部署任何构建环境。
 # 注意：Xvfb/import 抓屏永远全黑（wgpu surface 不进 X framebuffer），已弃用。
+#
+# 像素校准基准：docs/screenshots/01-home-light.png（Flutter 原版，960×540，Windows，
+# 英文界面，首次建库默认种子 #FF5722）。截图模式用环境变量复现同一条件。
+# 应用内读回使用独立 atlas，会丢失文字/图标精灵；几何（底色/边框/圆角/阴影）完整，
+# 文字位置改用日志中的场景导出（Q/T/P 图元包围盒）校验。
 
 on:
   workflow_dispatch:
@@ -15,6 +20,7 @@ on:
       - '.cargo/**'
       - 'crates/**'
       - 'public/fonts/**'
+      - 'public/translations/**'
       - '.github/workflows/gpui.yml'
 
 concurrency:
@@ -31,7 +37,7 @@ jobs:
   anchor:
     name: gpui-anchor-linux
     runs-on: ubuntu-22.04
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
       - name: 🛠️ 检出代码
@@ -46,7 +52,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: Cargo.toml -> target
-          key: gpui-rewrite-v1
+          key: gpui-rewrite-v2
           cache-on-failure: true
 
       - name: 📦 安装 Linux 系统依赖（GPUI / Xvfb / 软件渲染 / 像素统计）
@@ -57,23 +63,26 @@ jobs:
             libwayland-dev libxkbcommon-dev libxcb1-dev \
             libxkbcommon-x11-dev libvulkan1 \
             mesa-vulkan-drivers libgl1-mesa-dri libegl1 libgles2 \
-            xvfb x11-utils imagemagick xdotool
+            xvfb x11-utils imagemagick
           echo "Vulkan ICDs:"
           ls -l /usr/share/vulkan/icd.d/ || true
 
       - name: 🔨 编译 GPUI workspace
         run: cargo build --release
 
-      - name: ✅ 运行 workspace 单元测试（rusqlite / 业务逻辑，无需显示器）
+      - name: ✅ 运行 workspace 单元测试（色彩引擎真值 / rusqlite / i18n）
         run: cargo test --workspace
 
-      - name: 🖥️ 应用内 GPU 读回截图 + 像素直方图断言
+      - name: 🖥️ 应用内 GPU 读回截图 + 像素断言
         run: |
           set -eo pipefail
           unset WAYLAND_DISPLAY || true
           export DISPLAY=:99
-          export GPUI_CAPTURE_PATH="$GITHUB_WORKSPACE/gpui-anchor.png"
-          Xvfb :99 -screen 0 1280x860x24 +extension GLX +render -noreset \
+          export GPUI_CAPTURE_PATH="$GITHUB_WORKSPACE/gpui-home.png"
+          # 复现基准截图条件：英文界面 + Windows 布局（3 个开关行）+ 默认种子。
+          export STELLARIS_CAPTURE_LANG=en
+          export STELLARIS_CAPTURE_PLATFORM=windows
+          Xvfb :99 -screen 0 960x540x24 +extension GLX +render -noreset \
             > "$RUNNER_TEMP/xvfb.log" 2>&1 &
           XVFB_PID=$!
           sleep 2
@@ -89,7 +98,7 @@ jobs:
             if ! kill -0 "$APP_PID" 2>/dev/null; then break; fi
             sleep 1
           done
-          echo "----- gpui.log -----"
+          echo "----- gpui.log（含字体校准与场景导出）-----"
           cat "$RUNNER_TEMP/gpui.log" || true
           echo "----- window tree -----"
           xwininfo -root -tree > "$GITHUB_WORKSPACE/gpui-window-tree.txt" 2>&1 || true
@@ -103,31 +112,72 @@ jobs:
             exit 1
           fi
 
+          PNG="$GPUI_CAPTURE_PATH"
           echo "----- png info -----"
-          identify "$GPUI_CAPTURE_PATH" 2>/dev/null || true
+          identify "$PNG"
           echo "----- pixel stats -----"
-          convert "$GPUI_CAPTURE_PATH" -format \
+          convert "$PNG" -format \
             "colors=%k mean=%[fx:mean] min=%[fx:minima] max=%[fx:maxima]\n" info: \
             | tee "$GITHUB_WORKSPACE/gpui-pixel-stats.txt"
 
-          COLORS=$(convert "$GPUI_CAPTURE_PATH" -format "%k" info: 2>/dev/null || echo 0)
-          MEAN=$(convert "$GPUI_CAPTURE_PATH" -format "%[fx:mean]" info: 2>/dev/null || echo 0)
+          COLORS=$(convert "$PNG" -format "%k" info: 2>/dev/null || echo 0)
+          MEAN=$(convert "$PNG" -format "%[fx:mean]" info: 2>/dev/null || echo 0)
           echo "capture=in-app-gpu-readback colors=$COLORS mean=$MEAN" \
             | tee "$GITHUB_WORKSPACE/gpui-capture.txt"
 
-          # 应用内读回会丢失文字（headless renderer 用独立 atlas），但几何底色/边框仍会渲染。
           if [ "$COLORS" -le 1 ] || [ "$(echo "$MEAN <= 0" | bc -l)" -eq 1 ]; then
             echo "::error::GPU 读回截图为单色/全黑，像素校准失败"
             exit 1
           fi
 
+          # 区域像素断言：与 Flutter 基准截图 docs/screenshots/01-home-light.png 的取色逐点对比
+          # （每通道容差 4，覆盖不同合成实现的舍入差）。读回图无文字，故只取纯色区域。
+          echo "----- region assertions (baseline: docs/screenshots/01-home-light.png) -----"
+          FAIL=0
+          expect() {
+            local name="$1" x="$2" y="$3" er="$4" eg="$5" eb="$6"
+            local got gr gg gb d
+            got=$(convert "$PNG" -format "%[pixel:p{$x,$y}]" info:)
+            gr=$(echo "$got" | sed -E 's/.*srgb\(([0-9]+),([0-9]+),([0-9]+)\).*/\1/')
+            gg=$(echo "$got" | sed -E 's/.*srgb\(([0-9]+),([0-9]+),([0-9]+)\).*/\2/')
+            gb=$(echo "$got" | sed -E 's/.*srgb\(([0-9]+),([0-9]+),([0-9]+)\).*/\3/')
+            d=$(( (gr - er) * (gr - er) + (gg - eg) * (gg - eg) + (gb - eb) * (gb - eb) ))
+            if [ "$d" -le 48 ]; then
+              echo "ok   $name @($x,$y) = $got"
+            else
+              echo "FAIL $name @($x,$y) = $got  want srgb($er,$eg,$eb)"
+              FAIL=1
+            fi
+          }
+          expect "status-bar primaryContainer"   300  18  255 219 209
+          expect "status-bar → page bg edge"     300  36  255 251 255
+          expect "nav selected indicator"         10  85  255 219 209
+          expect "nav bg"                         40 140  255 251 255
+          expect "nav right border"               79 140  133 115 110
+          expect "page bg (below cards)"         300 500  255 251 255
+          expect "page bg (top padding)"         300  45  255 251 255
+          expect "card1 surfaceContainerLow"     300  80  254 241 237
+          expect "card1 username field border"   300  99  133 115 110
+          expect "card1 username field inside"   300 120  254 241 237
+          expect "card1 room field border"       300 163  133 115 110
+          expect "card1 ip field disabled bg"    300 240  245 232 228
+          expect "card2 surfaceContainerLow"     600  80  254 241 237
+          expect "card2 switch row bg"           600 110  249 236 232
+          expect "FAB primary"                   877 466  176  47   0
+          expect "FAB above = card4 bg"          877 430  254 241 237
+          if [ "$FAIL" -ne 0 ]; then
+            echo "::error::区域像素与 Flutter 基准不一致（见上方 FAIL 行）"
+            exit 1
+          fi
+          echo "ALL_REGION_ASSERTIONS_PASSED"
+
       - name: 📤 上传截图与日志
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gpui-anchor
+          name: gpui-home-capture
           path: |
-            gpui-anchor.png
+            gpui-home.png
             gpui-window-tree.txt
             gpui-capture.txt
             gpui-pixel-stats.txt
