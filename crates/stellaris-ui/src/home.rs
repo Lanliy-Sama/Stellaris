@@ -204,9 +204,12 @@ fn columns_for(window_width: f32) -> usize {
 /// （并列取最左，容差 0.5px）。块高在 prepaint 阶段实测。
 fn masonry(tiles: Vec<AnyElement>, columns: usize, span: usize, gap: f32) -> impl IntoElement {
     let span = span.min(columns);
+    // canvas 的 bounds 同时是 content mask；向外扩 margin 让卡片投影不被裁掉，
+    // 卡片原点再加上 margin 抵消，保持与基准一致的位置。
+    let margin = widgets::HOME_BOX_SHADOW_MARGIN;
     canvas(
         move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
-            let inner_width = f32::from(bounds.size.width);
+            let inner_width = f32::from(bounds.size.width) - 2.0 * margin;
             let cell_width = (inner_width - gap * (columns as f32 - 1.0)) / columns as f32;
             let tile_width =
                 (cell_width * span as f32 + gap * (span as f32 - 1.0)).min(inner_width);
@@ -244,10 +247,12 @@ fn masonry(tiles: Vec<AnyElement>, columns: usize, span: usize, gap: f32) -> imp
                     *slot = best_top + height + gap;
                 }
                 let origin = bounds.origin
-                    + point(px(best_col as f32 * (cell_width + gap)), px(best_top));
+                    + point(
+                        px(margin + best_col as f32 * (cell_width + gap)),
+                        px(margin + best_top),
+                    );
                 // 卡片投影：按实测尺寸生成 CSS box-shadow 图层（SVG 高斯模糊）。
-                let margin = widgets::HOME_BOX_SHADOW_MARGIN;
-                let mut shadow = widgets::box_shadow_svg(
+                let shadow = widgets::box_shadow_svg(
                     width,
                     height,
                     8.0,
@@ -255,14 +260,6 @@ fn masonry(tiles: Vec<AnyElement>, columns: usize, span: usize, gap: f32) -> imp
                     margin,
                 )
                 .into_any_element();
-                shadow.layout_as_root(
-                    Size {
-                        width: AvailableSpace::Definite(px(width + 2.0 * margin)),
-                        height: AvailableSpace::Definite(px(height + 2.0 * margin)),
-                    },
-                    window,
-                    cx,
-                );
                 shadow.prepaint_at(origin - point(px(margin), px(margin)), window, cx);
                 tile.prepaint_at(origin, window, cx);
                 placed.push((shadow, tile, origin));
@@ -279,7 +276,10 @@ fn masonry(tiles: Vec<AnyElement>, columns: usize, span: usize, gap: f32) -> imp
             }
         },
     )
+    // 画布比内容区每边大 margin，给阴影留出绘制空间（坐标已在内部补偿）。
     .size_full()
+    .p(px(margin))
+    .m(px(-margin))
 }
 
 /// 标题行 + 右侧自适应占位 + 可选尾部元素。
