@@ -6,3 +6,6 @@ description = "Pure-Rust business layer (i18n / theme tokens / astral-core APIs)
 
 [dependencies]
 serde_json = "1.0.157"
+# Material 3 HCT/CAM16 色彩引擎（与 Flutter MaterialColorUtilities 同算法）。
+# 该 crate 仅有预发布版本，必须精确锁定。
+material-color-utilities = "=1.0.0-dev.18"
