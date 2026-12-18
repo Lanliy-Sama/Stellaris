@@ -4,7 +4,7 @@
 use crate::fonts::MiSans;
 use crate::icons;
 use crate::theme::{self, over, scheme, with_alpha};
-use gpui::{BoxShadow, Div, Hsla, ParentElement, SharedString, Styled, div, px};
+use gpui::{Div, Hsla, ParentElement, SharedString, Styled, div, px, svg};
 
 /// 单行/多行文本：字号、行高、颜色、是否强调档（CSS ≥600）。
 pub fn text(content: impl Into<SharedString>, size: f32, line: f32, color: Hsla, strong: bool) -> Div {
@@ -27,7 +27,104 @@ pub fn spacer() -> Div {
     div().flex_1()
 }
 
-/// HomeBox：卡片 r8、透明 1px 边框、双层投影、内边距 12、底色 surfaceContainerLow。
+/// 一层 CSS box-shadow：offset(dx,dy) / blur / spread / alpha（颜色固定为黑）。
+/// 与 CSS 语义一致：形状按 spread 外扩、按 (dx,dy) 平移、再做 σ = blur/2 的高斯模糊。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShadowLayer {
+    pub dx: f32,
+    pub dy: f32,
+    pub blur: f32,
+    pub spread: f32,
+    pub alpha: f32,
+}
+
+const SHADOW_1: ShadowLayer =
+    ShadowLayer { dx: 0.0, dy: 1.0, blur: 2.0, spread: 0.0, alpha: 0.30 };
+const SHADOW_2: ShadowLayer =
+    ShadowLayer { dx: 0.0, dy: 1.0, blur: 3.0, spread: 1.0, alpha: 0.15 };
+
+/// HomeBox 卡片投影：`0 1px 2px rgba(0,0,0,.3), 0 1px 3px 1px rgba(0,0,0,.15)`。
+pub const HOME_BOX_SHADOWS: [ShadowLayer; 2] = [SHADOW_1, SHADOW_2];
+/// 卡片投影画布向外留白（扩展 1 + 偏移 1 + 3σ=4.5，取 8）。
+pub const HOME_BOX_SHADOW_MARGIN: f32 = 8.0;
+
+/// FAB 投影：`0 1px 3px rgba(0,0,0,.3), 0 4px 8px 3px rgba(0,0,0,.15)`。
+pub const FAB_SHADOWS: [ShadowLayer; 2] = [
+    ShadowLayer { dx: 0.0, dy: 1.0, blur: 3.0, spread: 0.0, alpha: 0.30 },
+    ShadowLayer { dx: 0.0, dy: 4.0, blur: 8.0, spread: 3.0, alpha: 0.15 },
+];
+/// FAB 投影画布向外留白（偏移 4 + 扩展 3 + 3σ=12，取 20）。
+pub const FAB_SHADOW_MARGIN: f32 = 20.0;
+
+/// 生成元素尺寸 (w,h)、圆角 radius 的 CSS box-shadow 图层：
+/// 画布比元素每边大 `margin`；用 SVG feGaussianBlur 复刻 CSS 高斯衰减，
+/// 并用 mask 挖掉元素自身区域，因此可放在元素之前或之后绘制。
+/// （GPUI 原生阴影是平滑阶跃衰减，边缘处过重且外扩过远，与 CSS 形状不同。）
+pub fn box_shadow_svg(
+    w: f32,
+    h: f32,
+    radius: f32,
+    layers: &[ShadowLayer],
+    margin: f32,
+) -> gpui::Svg {
+    let full_w = w + 2.0 * margin;
+    let full_h = h + 2.0 * margin;
+    let mut defs = String::new();
+    let mut rects = String::new();
+    for (index, layer) in layers.iter().enumerate() {
+        let filter = if layer.blur > 0.0 {
+            defs.push_str(&format!(
+                "<filter id=\"f{index}\" x=\"-50%\" y=\"-50%\" width=\"200%\" height=\"200%\" \
+                 color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"{:.3}\"/></filter>",
+                layer.blur / 2.0
+            ));
+            format!(" filter=\"url(#f{index})\"")
+        } else {
+            String::new()
+        };
+        let x = margin + layer.dx - layer.spread;
+        let y = margin + layer.dy - layer.spread;
+        rects.push_str(&format!(
+            "<rect x=\"{x:.2}\" y=\"{y:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"{:.2}\" \
+             fill=\"#000\" fill-opacity=\"{:.3}\"{filter}/>",
+            w + 2.0 * layer.spread,
+            h + 2.0 * layer.spread,
+            radius + layer.spread,
+            layer.alpha,
+        ));
+    }
+    let doc = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{full_w:.2}\" height=\"{full_h:.2}\" \
+         viewBox=\"0 0 {full_w:.2} {full_h:.2}\"><defs>{defs}\
+         <mask id=\"cut\"><rect width=\"{full_w:.2}\" height=\"{full_h:.2}\" fill=\"#fff\"/>\
+         <rect x=\"{margin:.2}\" y=\"{margin:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" rx=\"{radius:.2}\" fill=\"#000\"/>\
+         </mask></defs><g mask=\"url(#cut)\">{rects}</g></svg>"
+    );
+    svg()
+        .data(doc.as_bytes())
+        .w(px(full_w))
+        .h(px(full_h))
+        .flex_shrink_0()
+}
+
+/// 绝对定位到元素左上角外侧的投影图层（作为元素的第一个子节点）。
+pub fn box_shadow_overlay(
+    w: f32,
+    h: f32,
+    radius: f32,
+    layers: &[ShadowLayer],
+    margin: f32,
+) -> Div {
+    div()
+        .absolute()
+        .left(px(-margin))
+        .top(px(-margin))
+        .flex_shrink_0()
+        .child(box_shadow_svg(w, h, radius, layers, margin))
+}
+
+/// HomeBox：卡片 r8、透明 1px 边框、内边距 12、底色 surfaceContainerLow。
+/// 投影由 [`box_shadow_svg`] 单独绘制（瀑布流在测得卡片尺寸后生成）。
 pub fn home_box() -> Div {
     let s = scheme();
     div()
@@ -36,12 +133,6 @@ pub fn home_box() -> Div {
         .border_1()
         .border_color(gpui::transparent_black())
         .bg(theme::color(s.surface_container_low))
-        .shadow(vec![
-            BoxShadow::new(px(0.0), px(1.0), gpui::hsla(0.0, 0.0, 0.0, 0.30)).blur_radius(px(2.0)),
-            BoxShadow::new(px(0.0), px(1.0), gpui::hsla(0.0, 0.0, 0.0, 0.15))
-                .blur_radius(px(3.0))
-                .spread_radius(px(1.0)),
-        ])
         .p(px(12.0))
 }
 

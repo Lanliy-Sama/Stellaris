@@ -9,6 +9,9 @@ use gpui::{Hsla, Styled, Svg, px, svg};
 
 /// 渲染一个 Material Symbol（尺寸为逻辑 px，颜色为填充色）。
 /// 字体轮廓依赖非零环绕规则，必须显式声明 `fill-rule="nonzero"`。
+///
+/// 注意：GPUI 的 `svg().path()` 是资源路径，内联 SVG 必须用 `data()`；
+/// `data()` 按内容哈希缓存，重复渲染同一图标不会重复解析。
 pub fn icon(d: &str, size: f32, color: Hsla) -> Svg {
     let doc = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{}\">\
@@ -16,7 +19,7 @@ pub fn icon(d: &str, size: f32, color: Hsla) -> Svg {
         symbols::SYMBOLS_VIEWBOX
     );
     svg()
-        .path(doc)
+        .data(doc.as_bytes())
         .size(px(size))
         .text_color(color)
         .flex_shrink_0()
@@ -59,8 +62,11 @@ pub const COLOR_LENS: &str = symbols::COLOR_LENS_F;
 pub const LANGUAGE: &str = symbols::LANGUAGE_F;
 pub const REMOVE: &str = symbols::REMOVE_F;
 pub const CROP_SQUARE: &str = symbols::CROP_SQUARE_F;
-/// 平台图标（parsePlatformVersion：Windows → window）。
+/// 平台图标（parsePlatformVersion：Windows → window，Linux → terminal，未知 → computer）。
 pub const WINDOW: &str = symbols::WINDOW_F;
+pub const TERMINAL: &str = symbols::TERMINAL_F;
+pub const COMPUTER: &str = symbols::COMPUTER_F;
+pub const ANDROID: &str = symbols::ANDROID_F;
 
 /// 环形描边（用于 CircularProgressIndicator）。
 pub fn ring(size: f32, stroke: f32, color: Hsla) -> Svg {
@@ -71,7 +77,7 @@ pub fn ring(size: f32, stroke: f32, color: Hsla) -> Svg {
 <circle cx=\"12\" cy=\"12\" r=\"{radius}\" fill=\"none\" stroke=\"#000\" stroke-width=\"{stroke_units}\"/></svg>"
     );
     svg()
-        .path(doc)
+        .data(doc.as_bytes())
         .size(px(size))
         .text_color(color)
         .flex_shrink_0()

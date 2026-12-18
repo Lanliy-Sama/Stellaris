@@ -13,5 +13,7 @@ gpui_renderer_wgpu = { version = "0.3.0", features = ["bench-support", "test-sup
 image = { version = "0.25", default-features = false, features = ["png"] }
 # WgpuHeadlessRenderer::render_scene_to_image 返回 anyhow::Result。
 anyhow = "1"
+# 应用状态与旧库 JSON 行（all_settings / net_config / theme_settings）的读写。
+serde_json = "1.0.157"
 stellaris-core = { path = "../stellaris-core" }
 stellaris-db = { path = "../stellaris-db" }
