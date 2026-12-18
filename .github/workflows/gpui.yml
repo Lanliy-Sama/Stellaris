@@ -1,14 +1,15 @@
 name: 🧪 GPUI 重写（编译 + 单元测试 + 应用内 GPU 读回截图 + 像素校准）
 
 # 唯一验证途径：编译 GPUI workspace，跑单元测试，在 Xvfb 下运行应用，
-# 用应用内 WgpuHeadlessRenderer 把真实 Scene 读回为 PNG，再做像素断言。
+# 用应用内 WgpuHeadlessRenderer 把真实 Scene 读回为 PNG，再做像素断言，
+# 并上传可执行文件产物。
 # 与旧 Tauri 的 build.yml 完全隔离；本机不部署任何构建环境。
 # 注意：Xvfb/import 抓屏永远全黑（wgpu surface 不进 X framebuffer），已弃用。
 #
 # 像素校准基准：docs/screenshots/01-home-light.png（Flutter 原版，960×540，Windows，
 # 英文界面，首次建库默认种子 #FF5722）。截图模式用环境变量复现同一条件。
-# 应用内读回使用独立 atlas，会丢失文字/图标精灵；几何（底色/边框/圆角/阴影）完整，
-# 文字位置改用日志中的场景导出（Q/T/P 图元包围盒）校验。
+# 应用内读回使用独立 atlas，会丢失文字/图标精灵；几何（底色/边框/圆角/投影）完整，
+# 文字与图标位置改用日志中的场景导出（Q/T/P 图元包围盒）校验。
 
 on:
   workflow_dispatch:
@@ -70,7 +71,7 @@ jobs:
       - name: 🔨 编译 GPUI workspace
         run: cargo build --release
 
-      - name: ✅ 运行 workspace 单元测试（色彩引擎真值 / rusqlite / i18n）
+      - name: ✅ 运行 workspace 单元测试（色彩引擎真值 / 状态持久化 / rusqlite / i18n）
         run: cargo test --workspace
 
       - name: 🖥️ 应用内 GPU 读回截图 + 像素断言
@@ -82,6 +83,7 @@ jobs:
           # 复现基准截图条件：英文界面 + Windows 布局（3 个开关行）+ 默认种子。
           export STELLARIS_CAPTURE_LANG=en
           export STELLARIS_CAPTURE_PLATFORM=windows
+          export STELLARIS_DATA_DIR="$RUNNER_TEMP/data"
           Xvfb :99 -screen 0 960x540x24 +extension GLX +render -noreset \
             > "$RUNNER_TEMP/xvfb.log" 2>&1 &
           XVFB_PID=$!
@@ -98,7 +100,7 @@ jobs:
             if ! kill -0 "$APP_PID" 2>/dev/null; then break; fi
             sleep 1
           done
-          echo "----- gpui.log（含字体校准与场景导出）-----"
+          echo "----- gpui.log（字体校准 + 场景导出）-----"
           cat "$RUNNER_TEMP/gpui.log" || true
           echo "----- window tree -----"
           xwininfo -root -tree > "$GITHUB_WORKSPACE/gpui-window-tree.txt" 2>&1 || true
@@ -113,6 +115,8 @@ jobs:
           fi
 
           PNG="$GPUI_CAPTURE_PATH"
+          LOG="$RUNNER_TEMP/gpui.log"
+          FAIL=0
           echo "----- png info -----"
           identify "$PNG"
           echo "----- pixel stats -----"
@@ -130,17 +134,21 @@ jobs:
             exit 1
           fi
 
-          # 区域像素断言：与 Flutter 基准截图 docs/screenshots/01-home-light.png 的取色逐点对比
-          # （每通道容差 4，覆盖不同合成实现的舍入差）。读回图无文字，故只取纯色区域。
+          # ---- 区域像素断言：与 Flutter 基准截图 docs/screenshots/01-home-light.png 逐点对比 ----
+          # ImageMagick 的 %[pixel:] 返回 srgba(r,g,b,a)；每通道容差 4（平方和 ≤ 48）。
           echo "----- region assertions (baseline: docs/screenshots/01-home-light.png) -----"
-          FAIL=0
           expect() {
             local name="$1" x="$2" y="$3" er="$4" eg="$5" eb="$6"
             local got gr gg gb d
             got=$(convert "$PNG" -format "%[pixel:p{$x,$y}]" info:)
-            gr=$(echo "$got" | sed -E 's/.*srgb\(([0-9]+),([0-9]+),([0-9]+)\).*/\1/')
-            gg=$(echo "$got" | sed -E 's/.*srgb\(([0-9]+),([0-9]+),([0-9]+)\).*/\2/')
-            gb=$(echo "$got" | sed -E 's/.*srgb\(([0-9]+),([0-9]+),([0-9]+)\).*/\3/')
+            gr=$(echo "$got" | sed -E 's/^srgba?\(([0-9]+),([0-9]+),([0-9]+).*/\1/')
+            gg=$(echo "$got" | sed -E 's/^srgba?\(([0-9]+),([0-9]+),([0-9]+).*/\2/')
+            gb=$(echo "$got" | sed -E 's/^srgba?\(([0-9]+),([0-9]+),([0-9]+).*/\3/')
+            if ! [[ "$gr" =~ ^[0-9]+$ && "$gg" =~ ^[0-9]+$ && "$gb" =~ ^[0-9]+$ ]]; then
+              echo "FAIL $name @($x,$y) = unparsable '$got'"
+              FAIL=1
+              return
+            fi
             d=$(( (gr - er) * (gr - er) + (gg - eg) * (gg - eg) + (gb - eb) * (gb - eb) ))
             if [ "$d" -le 48 ]; then
               echo "ok   $name @($x,$y) = $got"
@@ -156,6 +164,7 @@ jobs:
           expect "nav right border"               79 140  133 115 110
           expect "page bg (below cards)"         300 500  255 251 255
           expect "page bg (top padding)"         300  45  255 251 255
+          expect "card1 shadow row above"        300  48  250 246 250
           expect "card1 surfaceContainerLow"     300  80  254 241 237
           expect "card1 username field border"   300  99  133 115 110
           expect "card1 username field inside"   300 120  254 241 237
@@ -163,13 +172,78 @@ jobs:
           expect "card1 ip field disabled bg"    300 240  245 232 228
           expect "card2 surfaceContainerLow"     600  80  254 241 237
           expect "card2 switch row bg"           600 110  249 236 232
+          expect "dhcp switch on track"          456 244  176  47   0
+          expect "dhcp switch on thumb"          487 244  255 255 255
           expect "FAB primary"                   877 466  176  47   0
           expect "FAB above = card4 bg"          877 430  254 241 237
+
+          # ---- 场景级断言：文字/图标位置与几何，来自应用导出的图元包围盒 ----
+          echo "----- scene assertions (gpui.log) -----"
+          scene_expect() {
+            if grep -qE -- "$1" "$LOG"; then
+              echo "ok   scene: $2"
+            else
+              echo "FAIL scene: $2  (pattern: $1)"
+              FAIL=1
+            fi
+          }
+          scene_expect 'regular=1152\.0' 'font calibration: Regular face (probe 1152.0)'
+          scene_expect 'weight: FontWeight\(600\.0\)' 'font calibration: body → Demibold (weight 600)'
+          scene_expect 'Q [0-9]+ x=94\.0 y=50\.0 w=422\.0 h=269\.0 '  'card1 422x269 @ (94,50)'
+          scene_expect 'Q [0-9]+ x=524\.0 y=50\.0 w=422\.0 h=292\.0 ' 'card2 422x292 @ (524,50)'
+          scene_expect 'Q [0-9]+ x=94\.0 y=327\.0 w=422\.0 h=108\.0 ' 'card3 422x108 @ (94,327)'
+          scene_expect 'Q [0-9]+ x=107\.0 y=99\.0 w=396\.0 h=50\.0 '  'username field @ (107,99) 396x50'
+          scene_expect 'Q [0-9]+ x=107\.0 y=163\.0 w=396\.0 h=50\.0 ' 'room field @ (107,163) 396x50'
+          scene_expect 'Q [0-9]+ x=107\.0 y=227\.0 w=336\.0 h=50\.0 ' 'ip field @ (107,227) 336x50'
+          scene_expect 'Q [0-9]+ x=537\.0 y=99\.0 w=396\.0 h=66\.0 '  'switch row 1 @ (537,99) 396x66'
+          scene_expect 'Q [0-9]+ x=537\.0 y=173\.0 w=396\.0 h=82\.0 ' 'switch row 2 @ (537,173) 396x82 (2-line subtitle)'
+          scene_expect 'Q [0-9]+ x=537\.0 y=263\.0 w=396\.0 h=66\.0 ' 'switch row 3 @ (537,263) 396x66'
+          scene_expect 'Q [0-9]+ x=828\.0 y=448\.0 w=100\.0 h=60\.0 ' 'FAB 100x60 @ (828,448)'
+          scene_expect 'Q [0-9]+ x=8\.0 y=54\.0 w=63\.0 h=64\.0 '    'nav indicator 63x64 @ (8,54)'
+          scene_expect 'T x=16\.0 y=11\.0 '   'status-bar title glyph @ (16,11)'
+          scene_expect 'T x=21\.0 y=94\.0 '   'nav label "Home" glyph @ (21,94)'
+          scene_expect 'T x=156\.0 y=94\.0 '  'floating label "Username" @ (156,94)'
+          scene_expect 'T x=598\.0 y=138\.0 ' 'switch row 1 subtitle @ (598,138)'
+          scene_expect 'T x=107\.0 y=293\.0 ' 'dhcp notice @ (107,293)'
+          scene_expect 'T x=137\.0 y=344\.0 ' 'card3 title "About" @ (137,344)'
+          scene_expect 'T x=567\.0 y=65\.0 '  'card2 title @ (567,65)'
+          POLY=$(grep -oE 'poly=[0-9]+' "$LOG" | head -n1 | cut -d= -f2)
+          SUBPIX=$(grep -oE 'subpixel=[0-9]+' "$LOG" | head -n1 | cut -d= -f2)
+          if [ "${POLY:-0}" -ge 20 ]; then
+            echo "ok   scene: icon sprites present (poly=$POLY)"
+          else
+            echo "FAIL scene: icon sprites missing (poly=${POLY:-0} < 20)"
+            FAIL=1
+          fi
+          if [ "${SUBPIX:-0}" -ge 250 ]; then
+            echo "ok   scene: text sprites present (subpixel=$SUBPIX)"
+          else
+            echo "FAIL scene: text sprites missing (subpixel=${SUBPIX:-0} < 250)"
+            FAIL=1
+          fi
+
           if [ "$FAIL" -ne 0 ]; then
-            echo "::error::区域像素与 Flutter 基准不一致（见上方 FAIL 行）"
+            echo "::error::像素/场景校准未通过（见上方 FAIL 行）"
             exit 1
           fi
-          echo "ALL_REGION_ASSERTIONS_PASSED"
+          echo "ALL_ASSERTIONS_PASSED"
+
+      - name: 📦 整理可执行文件
+        if: success()
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$GITHUB_WORKSPACE/target/release/stellaris-ui" \
+             "$GITHUB_WORKSPACE/dist/stellaris-ui-linux-x86_64"
+          echo "binary size: $(stat -c %s "$GITHUB_WORKSPACE/dist/stellaris-ui-linux-x86_64") bytes"
+
+      - name: 📤 上传可执行文件
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stellaris-ui-linux-x86_64
+          path: dist/stellaris-ui-linux-x86_64
+          if-no-files-found: error
+          retention-days: 14
 
       - name: 📤 上传截图与日志
         if: always()
