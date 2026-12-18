@@ -1,195 +1,120 @@
-//! GPUI 锚点：复刻 HomePage 的 UserIpBox 卡片，验证编译 + 无头截图 + 像素对齐链路。
-//! 数值全部来自 docs/specs/home.md（源码核对版），1px = 1px。
-//! 阶段日志用于 CI 诊断：确认 app 初始化 / 字体 / 窗口 / render 是否真的跑起来。
+//! Stellaris 桌面入口：装载字体、校准字重、初始化主题与 i18n，打开 960×540 主窗口
+//! （与 Flutter / Tauri 原版默认窗口尺寸一致）。
+//!
+//! CI 无头验证：设置 `GPUI_CAPTURE_PATH` 后，应用用 WgpuHeadlessRenderer 把真实
+//! Scene 读回为 PNG，并把场景图元导出到日志做场景级几何校验。
+//! 相关环境变量（仅截图模式使用）：`STELLARIS_CAPTURE_LANG`、`STELLARIS_CAPTURE_PLATFORM`。
 
+mod fonts;
+mod home;
+mod icons;
+mod platform;
+mod scene_dump;
+mod shell;
+mod symbols;
+mod theme;
+mod widgets;
+
+use crate::home::HomeState;
 use gpui::{
-    App, AppContext, Bounds, Context, DevicePixels, IntoElement, ParentElement, QuitMode, Render,
-    SharedString, Size, Styled, Window, WindowBounds, WindowOptions, div, px, size,
+    App, AppContext, Bounds, DevicePixels, PlatformHeadlessRenderer, QuitMode, Size, TaskExt,
+    WindowBounds, WindowOptions, px, size,
 };
-use gpui::PlatformHeadlessRenderer;
 use gpui_platform::application;
 use gpui_renderer_wgpu::WgpuHeadlessRenderer;
-use std::sync::atomic::{AtomicBool, Ordering};
+use stellaris_core::i18n;
 
-/// render 只打印一次，避免刷屏。
-static RENDER_LOGGED: AtomicBool = AtomicBool::new(false);
-
-/// Material 3 亮色基准色（阶段 2 统一到主题令牌模块）。
-const C_PRIMARY: gpui::Hsla = gpui::hsla(0.62, 0.62, 0.49, 1.0);
-const C_ON_SURFACE: gpui::Hsla = gpui::hsla(0.0, 0.0, 0.12, 1.0);
-const C_SURFACE: gpui::Hsla = gpui::hsla(0.0, 0.0, 0.98, 1.0);
-const C_OUTLINE: gpui::Hsla = gpui::hsla(0.0, 0.0, 0.85, 1.0);
-
-struct Anchor {
-    title: SharedString,
-}
-
-impl Render for Anchor {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        if !RENDER_LOGGED.swap(true, Ordering::Relaxed) {
-            eprintln!("[gpui-anchor] render called");
-        }
-        // HomePage：Padding(14,14,14,14) + 卡片 r8 / contentPadding 12
-        div()
-            .size_full()
-            .bg(C_SURFACE)
-            .p(px(14.0))
-            .font_family("MiSans")
-            .child(
-                div()
-                    .w(px(720.0))
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(C_OUTLINE)
-                    .bg(gpui::white())
-                    .p(px(12.0))
-                    // 标题行：Icon(person, primary, 22) + 8 + 文本 18 w400
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .w(px(22.0))
-                                    .h(px(22.0))
-                                    .rounded_full()
-                                    .bg(C_PRIMARY),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(18.0))
-                                    .text_color(C_ON_SURFACE)
-                                    .child(self.title.clone()),
-                            ),
-                    )
-                    .child(div().h(px(14.0)))
-                    // 用户名输入框：label 12 + OutlineInputBorder + contentPadding v12 h12
-                    .child(
-                        div()
-                            .w_full()
-                            .h(px(56.0))
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(C_PRIMARY)
-                            .px(px(12.0))
-                            .flex()
-                            .flex_col()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .text_color(C_PRIMARY)
-                                    .child("Username"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(16.0))
-                                    .text_color(C_ON_SURFACE)
-                                    .child("Stellaris"),
-                            ),
-                    )
-                    .child(div().h(px(14.0)))
-                    // 房间选择器：label + 值
-                    .child(
-                        div()
-                            .w_full()
-                            .h(px(56.0))
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(C_OUTLINE)
-                            .px(px(12.0))
-                            .flex()
-                            .flex_col()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .text_color(C_PRIMARY)
-                                    .child("Select room"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(16.0))
-                                    .text_color(C_ON_SURFACE)
-                                    .child("Select room"),
-                            ),
-                    ),
-            )
-    }
-}
+/// 原版默认窗口尺寸（window_manager: 960×540）。
+const WINDOW_WIDTH: f32 = 960.0;
+const WINDOW_HEIGHT: f32 = 540.0;
 
 fn main() {
-    eprintln!("[gpui-anchor] starting");
+    eprintln!("[stellaris] starting");
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx: &mut App| {
-            eprintln!("[gpui-anchor] run closure entered");
-            // 加载与 Flutter/Tauri 版相同的 MiSans 字体，保证字形度量一致。
-            // 路径相对本源文件 crates/stellaris-ui/src/ 向上三级到仓库根。
-            let fonts: Vec<std::borrow::Cow<'static, [u8]>> = vec![
-                std::borrow::Cow::Borrowed(include_bytes!("../../../public/fonts/MiSans-Regular.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../../../public/fonts/MiSans-Demibold.ttf")),
-            ];
-            match cx.text_system().add_fonts(fonts) {
-                Ok(()) => eprintln!("[gpui-anchor] fonts loaded"),
-                Err(error) => eprintln!("[gpui-anchor] font error: {error:#}"),
-            }
+            eprintln!("[stellaris] run closure entered");
 
-            let bounds = Bounds::centered(None, size(px(1280.0), px(860.0)), cx);
+            // 与 Flutter/Tauri 同一份 MiSans 字形文件，保证度量一致。
+            let font_bytes: Vec<std::borrow::Cow<'static, [u8]>> = vec![
+                std::borrow::Cow::Borrowed(fonts::REGULAR_TTF),
+                std::borrow::Cow::Borrowed(fonts::DEMIBOLD_TTF),
+            ];
+            match cx.text_system().add_fonts(font_bytes) {
+                Ok(()) => eprintln!("[stellaris] fonts loaded"),
+                Err(error) => eprintln!("[stellaris] font error: {error:#}"),
+            }
+            fonts::init(cx);
+
+            if let Ok(lang) = std::env::var("STELLARIS_CAPTURE_LANG") {
+                let lang = lang.trim();
+                if !lang.is_empty() {
+                    i18n::set_locale(lang);
+                }
+            }
+            // 首次建库默认主题：种子 #FF5722；CI 截图固定亮色。
+            let seed =
+                std::env::var("STELLARIS_THEME_SEED").unwrap_or_else(|_| "#FF5722".to_owned());
+            let dark = std::env::var("STELLARIS_THEME_DARK")
+                .map(|v| v == "1")
+                .unwrap_or(false);
+            theme::init(&seed, dark);
+
+            let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
             let window_task = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
                 },
-                |_, cx| {
-                    cx.new(|_| Anchor {
-                        title: "User info".into(),
-                    })
-                },
+                |_, cx| cx.new(|cx| shell::Shell::new(HomeState::default(), cx)),
             );
-            eprintln!("[gpui-anchor] window open requested");
+            eprintln!("[stellaris] window open requested");
             cx.activate(true);
 
             // CI 无头像素验证：等窗口就绪后用应用内 GPU 读回把真实 Scene 存为 PNG。
-            // 目标路径由 GPUI_CAPTURE_PATH 提供（CI 中指向仓库根 gpui-anchor.png）；
-            // 未设置时跳过截图（正常桌面使用不走此分支）。
+            // 未设置时跳过（正常桌面使用不走此分支）。
             if let Ok(capture_path) = std::env::var("GPUI_CAPTURE_PATH") {
-                eprintln!("[gpui-anchor] capture requested -> {capture_path}");
+                eprintln!("[stellaris] capture requested -> {capture_path}");
                 cx.spawn(async move |cx: &mut gpui::AsyncApp| {
                     let handle = match window_task.await {
                         Ok(handle) => handle,
                         Err(error) => {
-                            eprintln!("[gpui-anchor] window task error: {error:#}");
+                            eprintln!("[stellaris] window task error: {error:#}");
                             return;
                         }
                     };
-                    eprintln!("[gpui-anchor] window ready, drawing scene");
+                    eprintln!("[stellaris] window ready, drawing scene");
                     let capture_result = cx.update_window(handle.into(), |_root, window, app| {
                         // 产出真实帧并读取已渲染场景（bench-support）。
                         let _ = window.draw(app);
                         let scene = window.rendered_scene();
+                        eprintln!("{}", scene_dump::dump(scene));
                         let scale = window.scale_factor();
                         let vp = window.viewport_size();
                         let capture_size = Size {
                             width: DevicePixels((f32::from(vp.width) * scale) as i32),
                             height: DevicePixels((f32::from(vp.height) * scale) as i32),
                         };
-                        // headless renderer 用独立 atlas，文字会被丢弃，但几何/底色完整，
-                        // 足够做非黑像素断言；文字走 painted_quads 场景级验证（后续里程碑）。
+                        eprintln!(
+                            "[stellaris] viewport {:?} scale {}",
+                            (f32::from(vp.width), f32::from(vp.height)),
+                            scale
+                        );
+                        // headless renderer 用独立 atlas：文字/图标精灵会被丢弃，但底色、
+                        // 边框、圆角、阴影等几何完整，足以做区域像素断言。
                         let mut renderer = WgpuHeadlessRenderer::new()?;
                         let image = renderer.render_scene_to_image(scene, capture_size)?;
                         image.save(&capture_path)?;
                         Ok::<(), anyhow::Error>(())
                     });
                     match capture_result {
-                        Ok(Ok(())) => eprintln!("[gpui-anchor] capture saved: {capture_path}"),
-                        Ok(Err(error)) => eprintln!("[gpui-anchor] capture failed: {error:#}"),
-                        Err(error) => eprintln!("[gpui-anchor] update_window error: {error:#}"),
+                        Ok(Ok(())) => eprintln!("[stellaris] capture saved: {capture_path}"),
+                        Ok(Err(error)) => eprintln!("[stellaris] capture failed: {error:#}"),
+                        Err(error) => eprintln!("[stellaris] update_window error: {error:#}"),
                     }
                 })
                 .detach();
             }
         });
-    eprintln!("[gpui-anchor] run returned");
+    eprintln!("[stellaris] run returned");
 }
