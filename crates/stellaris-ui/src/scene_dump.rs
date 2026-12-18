@@ -7,7 +7,7 @@
 use gpui::{Hsla, Scene, ScaledPixels};
 
 fn num(value: ScaledPixels) -> f32 {
-    f32::from(value)
+    value.0
 }
 
 fn hex(color: Hsla) -> String {
@@ -31,9 +31,10 @@ pub fn dump(scene: &Scene) -> String {
     for (index, quad) in scene.quads.iter().enumerate() {
         let b = &quad.bounds;
         let w = &quad.border_widths;
+        let r = &quad.corner_radii;
         let bg: String = format!("{:?}", quad.background).chars().take(96).collect();
         out.push_str(&format!(
-            "Q {index} x={:.1} y={:.1} w={:.1} h={:.1} bw={:.0},{:.0},{:.0},{:.0} border={} bg={}\n",
+            "Q {index} x={:.1} y={:.1} w={:.1} h={:.1} bw={:.0},{:.0},{:.0},{:.0} r={:.1},{:.1},{:.1},{:.1} border={} bg={}\n",
             num(b.origin.x),
             num(b.origin.y),
             num(b.size.width),
@@ -42,6 +43,10 @@ pub fn dump(scene: &Scene) -> String {
             num(w.right),
             num(w.bottom),
             num(w.left),
+            num(r.top_left),
+            num(r.top_right),
+            num(r.bottom_right),
+            num(r.bottom_left),
             hex(quad.border_color),
             bg,
         ));
@@ -90,7 +95,7 @@ pub fn dump(scene: &Scene) -> String {
         ));
     }
     // 按行（y）再按 x 排序，便于人工对照。
-    sprites.sort_by(|a, b| a[2].total_cmp(&b[2]).then(a[1].total_cmp(&b[1])));
+    sprites.sort_by(|a, b| a.2.total_cmp(&b.2).then(a.1.total_cmp(&b.1)));
     for (kind, x, y, w, h, color) in sprites {
         out.push_str(&format!(
             "{kind} x={x:.1} y={y:.1} w={w:.1} h={h:.1} color={}\n",

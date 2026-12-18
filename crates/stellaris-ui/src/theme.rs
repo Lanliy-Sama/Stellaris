@@ -14,7 +14,13 @@ pub fn color(argb: u32) -> Hsla {
 }
 
 fn rgba(r: u8, g: u8, b: u8, a: f32) -> Hsla {
-    gpui::rgba(r, g, b, a).into()
+    gpui::Rgba {
+        r: r as f32 / 255.0,
+        g: g as f32 / 255.0,
+        b: b as f32 / 255.0,
+        a,
+    }
+    .into()
 }
 
 /// CSS 式 source-over：`fg` 以 `alpha` 叠在 `bg` 上（8-bit sRGB 空间，四舍五入）。

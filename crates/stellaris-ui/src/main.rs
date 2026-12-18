@@ -1,4 +1,4 @@
-//! Stellaris 桌面入口：装载字体、校准字重、初始化主题与 i18n，打开 960×540 主窗口
+//! Stellaris 桌面入口：装载字体、初始化主题与 i18n，打开 960×540 主窗口
 //! （与 Flutter / Tauri 原版默认窗口尺寸一致）。
 //!
 //! CI 无头验证：设置 `GPUI_CAPTURE_PATH` 后，应用用 WgpuHeadlessRenderer 把真实
@@ -17,8 +17,8 @@ mod widgets;
 
 use crate::home::HomeState;
 use gpui::{
-    App, AppContext, Bounds, DevicePixels, PlatformHeadlessRenderer, QuitMode, Size, TaskExt,
-    WindowBounds, WindowOptions, px, size,
+    App, AppContext, Bounds, DevicePixels, PlatformHeadlessRenderer, QuitMode, Size, WindowBounds,
+    WindowOptions, px, size,
 };
 use gpui_platform::application;
 use gpui_renderer_wgpu::WgpuHeadlessRenderer;
@@ -44,7 +44,7 @@ fn main() {
                 Ok(()) => eprintln!("[stellaris] fonts loaded"),
                 Err(error) => eprintln!("[stellaris] font error: {error:#}"),
             }
-            fonts::init(cx);
+            // 字重两档（Demibold / Regular 字形）在首次渲染时按实测步进校准，见 fonts.rs。
 
             if let Ok(lang) = std::env::var("STELLARIS_CAPTURE_LANG") {
                 let lang = lang.trim();

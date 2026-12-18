@@ -3,11 +3,14 @@
 //! 旧版 CSS 把 MiSans-Demibold 注册为 400/500、MiSans-Regular 注册为 800，
 //! 于是 CSS 字重 ≤500 落到 Demibold、≥600 落到 Regular（复刻 Flutter pubspec 怪癖）。
 //! 各平台字体后端（DirectWrite / CoreText / cosmic-text）对 family 命名与权重
-//! 匹配规则不同，所以这里不硬编码组合，而是启动时用已知步进宽度实测：
+//! 匹配规则不同，所以这里不硬编码组合，而是首次渲染时用已知步进宽度实测：
 //! `o` 的步进 Regular=576/1000、Demibold=611/1000（unitsPerEm=1000），
 //! 探针 `o`×20 @100px → Regular 1152px / Demibold 1222px。
+//!
+//! 排版测量（`shape_line`）属于窗口级 `WindowTextSystem`，因此校准需要 `Window`，
+//! 在 `Shell::render` 开头调用 [`ensure_calibrated`]。
 
-use gpui::{App, Font, FontWeight, SharedString, Styled, TextRun, px};
+use gpui::{Font, FontWeight, SharedString, Styled, TextRun, Window, px};
 use std::sync::OnceLock;
 
 pub const FAMILY: &str = "MiSans";
@@ -54,7 +57,7 @@ fn defaults() -> Fonts {
     }
 }
 
-fn measure(cx: &App, family: &str, weight: f32) -> f32 {
+fn measure(window: &Window, family: &str, weight: f32) -> f32 {
     let runs = [TextRun {
         len: PROBE.len(),
         font: Font {
@@ -68,24 +71,21 @@ fn measure(cx: &App, family: &str, weight: f32) -> f32 {
         strikethrough: None,
     }];
     f32::from(
-        cx.text_system()
+        window
+            .text_system()
             .shape_line(PROBE.to_owned().into(), px(PROBE_SIZE), &runs, None)
             .width(),
     )
 }
 
-/// 装载字体并校准两档字形；返回给 CI 日志看的诊断信息。
-pub fn init(cx: &App) -> Fonts {
-    let report: Vec<String> = cx
-        .text_system()
-        .all_font_names()
-        .into_iter()
-        .filter(|name| name.contains("MiSans"))
-        .collect();
-
+/// 首次调用时校准两档字形（幂等）。返回是否完成了校准。
+pub fn ensure_calibrated(window: &Window) -> bool {
+    if FONTS.get().is_some() {
+        return false;
+    }
     let mut fonts = defaults();
-    let strong_width = measure(cx, FAMILY, 400.0);
-    if (strong_width - EXPECT_REGULAR).abs() <= TOLERANCE {
+    let regular_width = measure(window, FAMILY, 400.0);
+    if (regular_width - EXPECT_REGULAR).abs() <= TOLERANCE {
         fonts.strong = FontSpec::new(FAMILY, 400.0);
     }
     // 依次尝试能解析到 Demibold 的组合，以实测步进为准。
@@ -96,23 +96,22 @@ pub fn init(cx: &App) -> Fonts {
         (FAMILY, 500.0),
         (FAMILY, 900.0),
     ];
-    let mut widths = Vec::new();
+    let mut probes = Vec::new();
     for (family, weight) in candidates {
-        let width = measure(cx, family, weight);
-        widths.push(format!("{family}@{weight:.0}={width:.1}"));
+        let width = measure(window, family, weight);
+        probes.push(format!("{family}@{weight:.0}={width:.1}"));
         if (width - EXPECT_DEMIBOLD).abs() <= TOLERANCE {
             fonts.body = FontSpec::new(family, weight);
             break;
         }
     }
     eprintln!(
-        "[fonts] families={report:?} regular={strong_width:.1} body={:?} strong={:?} probes={}",
+        "[fonts] regular={regular_width:.1} (expect {EXPECT_REGULAR}) body={:?} strong={:?} probes={}",
         fonts.body,
         fonts.strong,
-        widths.join(",")
+        probes.join(",")
     );
-    let _ = FONTS.set(fonts.clone());
-    fonts
+    FONTS.set(fonts).is_ok()
 }
 
 pub fn get() -> &'static Fonts {

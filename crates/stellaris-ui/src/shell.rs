@@ -1,6 +1,7 @@
 //! 应用外壳：状态栏(36px) + 左侧导航(80px) + 内容区。
 //! 对应旧版 MainScreen（StatusBar + LeftNav + IndexedStack）。
 
+use crate::fonts;
 use crate::home::{HomeState, HomePage};
 use crate::icons;
 use crate::theme;
@@ -36,7 +37,9 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        // 首次渲染即按实测步进选定两档 MiSans 字形（排版测量需要 Window）。
+        fonts::ensure_calibrated(window);
         let t = theme::current();
         div()
             .size_full()
