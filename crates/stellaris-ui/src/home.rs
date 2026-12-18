@@ -42,7 +42,8 @@ pub struct HomeState {
 
 impl HomeState {
     fn snapshot(app: &AppState) -> Self {
-        let platform = parse_platform_version(&app.kernel_version);
+        let (kernel_number, platform_name, platform_icon) =
+            parse_platform_version(&app.kernel_version);
         HomeState {
             connection: app.connection,
             username: app.player_name.clone(),
@@ -53,9 +54,9 @@ impl HomeState {
             udp_broadcast_relay: app.net.udp_broadcast_relay,
             firewall_on: app.firewall_on,
             app_version: app.app_version.clone(),
-            kernel_number: platform.number,
-            platform_name: platform.name,
-            platform_icon: platform.icon,
+            kernel_number: kernel_number.to_owned(),
+            platform_name,
+            platform_icon,
             latest_version: app.latest_version.clone(),
             hitokoto: app.hitokoto.clone(),
         }
