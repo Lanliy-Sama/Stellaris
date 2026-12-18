@@ -70,7 +70,7 @@ fn main() {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
                 },
-                |_, cx| cx.new(|cx| shell::Shell::new(app_state.clone(), cx)),
+                move |_, cx| cx.new(|cx| shell::Shell::new(app_state.clone(), cx)),
             );
             eprintln!("[stellaris] window open requested");
             cx.activate(true);

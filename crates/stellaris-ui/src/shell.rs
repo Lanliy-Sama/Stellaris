@@ -184,7 +184,7 @@ fn left_nav(selected: usize, cx: &mut Context<Shell>) -> impl IntoElement {
 fn placeholder_page(index: usize) -> impl IntoElement {
     let t = theme::current();
     let s = *scheme();
-    let title = nav_items()[index].2;
+    let title = nav_items()[index].2.clone();
     div()
         .size_full()
         .bg(t.surface())
