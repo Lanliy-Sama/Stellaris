@@ -6,7 +6,7 @@
 //! （可用 `STELLARIS_DATA_DIR` 覆盖；打不开时退化为仅内存，不阻断启动）。
 
 use serde_json::{Value, json};
-use stellaris_core::theme::{DEFAULT_SEED_PERSISTED, parse_argb_hex};
+use stellaris_core::theme::DEFAULT_SEED_PERSISTED;
 use stellaris_db::Db;
 use std::path::{Path, PathBuf};
 
@@ -132,6 +132,54 @@ pub fn database_path(dir: &Path) -> PathBuf {
     dir.join("astral.db")
 }
 
+/// 首次建库种子：默认房间（随机 6 位房间号/密码）与默认服务器（上海电信，默认关闭）。
+/// 与旧版 `_initRooms()` / `_initServers()` 的字段完全一致，便于直接打开旧库。
+fn seed_rooms_and_servers(db: &Db) {
+    let six_digits = || {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0) as u64;
+        100000 + (nanos % 900000)
+    };
+    if db.list_all("rooms").map(|rows| rows.is_empty()).unwrap_or(false) {
+        let room = json!({
+            "name": "默认房间",
+            "encrypted": true,
+            "roomName": six_digits().to_string(),
+            "password": six_digits().to_string(),
+            "messageKey": "",
+            "tags": [],
+            "servers": [],
+            "customParam": "",
+            "networkConfigJson": "",
+            "sortOrder": 0,
+        });
+        let _ = db.put_row("rooms", &room);
+    }
+    if db.list_all("servers").map(|rows| rows.is_empty()).unwrap_or(false) {
+        let server = json!({
+            "name": "上海电信[可中转]",
+            "url": "225284.xyz:11010",
+            "enable": false,
+            "tcp": true,
+            "faketcp": false,
+            "udp": false,
+            "ws": false,
+            "wss": false,
+            "quic": false,
+            "wg": false,
+            "txt": false,
+            "srv": false,
+            "http": false,
+            "https": false,
+            "sortOrder": 0,
+        });
+        let _ = db.put_row("servers", &server);
+    }
+}
+
 /// 应用状态（进程内单例实体）。
 pub struct AppState {
     /// 当前导航页索引（UIState.selectedIndex）。
@@ -147,6 +195,14 @@ pub struct AppState {
     pub kernel_version: String,
     pub latest_version: Option<String>,
     pub hitokoto: Hitokoto,
+    /// 连接失败的错误文案（SnackBar 用）。
+    pub connect_error: Option<String>,
+    /// 连接成功后分配的虚拟 IP。
+    pub virtual_ipv4: Option<String>,
+    /// 当前网络实例 ID（断开时用）。
+    pub instance_id: Option<String>,
+    /// 已选房间的完整 JSON（连接时组装配置用）。
+    pub selected_room_json: Option<Value>,
     db: Option<Db>,
 }
 
@@ -167,6 +223,10 @@ impl AppState {
     }
 
     fn with_db(db: Option<Db>) -> Self {
+        // 首次建库：写入默认房间与默认服务器（与旧版 _initRooms/_initServers 一致）。
+        if let Some(db) = db.as_ref() {
+            seed_rooms_and_servers(db);
+        }
         let settings = db
             .as_ref()
             .and_then(|db| db.get_by_id("all_settings", 1).ok().flatten());
@@ -195,6 +255,14 @@ impl AppState {
             kernel_version: default_kernel_version(),
             latest_version: settings.and_then(|s| opt_string(s, "latestVersion")),
             hitokoto: Hitokoto::Loading,
+            connect_error: None,
+            virtual_ipv4: None,
+            instance_id: None,
+            selected_room_json: db
+                .as_ref()
+                .and_then(|db| db.list_all("rooms").ok())
+                .and_then(|rows| rows.into_iter().next())
+                .map(|row| row.data),
             db,
         };
         state.load_theme();
@@ -333,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    fn first_run_writes_default_theme_and_net_config() {
+    fn first_run_seeds_defaults() {
         let dir = temp_dir("first-run");
         let state = AppState::with_db(Some(Db::open(database_path(&dir)).unwrap()));
         assert_eq!(state.theme_seed, 0xFFFF5722);
@@ -342,6 +410,12 @@ mod tests {
         assert_eq!(theme.data["colorValue"], json!(0xFFFF5722u64));
         assert_eq!(theme.data["themeModeValue"], json!("system"));
         assert!(db.get_by_id("net_config", 1).unwrap().is_some());
+        let rooms = db.list_all("rooms").unwrap();
+        assert_eq!(rooms.len(), 1);
+        assert_eq!(rooms[0].data["name"], json!("默认房间"));
+        let servers = db.list_all("servers").unwrap();
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0].data["enable"], json!(false));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
