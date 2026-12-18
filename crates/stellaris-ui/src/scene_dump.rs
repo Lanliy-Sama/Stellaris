@@ -31,10 +31,9 @@ pub fn dump(scene: &Scene) -> String {
     for (index, quad) in scene.quads.iter().enumerate() {
         let b = &quad.bounds;
         let w = &quad.border_widths;
-        let r = &quad.corner_radii;
         let bg: String = format!("{:?}", quad.background).chars().take(96).collect();
         out.push_str(&format!(
-            "Q {index} x={:.1} y={:.1} w={:.1} h={:.1} bw={:.0},{:.0},{:.0},{:.0} border={} bg={}",
+            "Q {index} x={:.1} y={:.1} w={:.1} h={:.1} bw={:.0},{:.0},{:.0},{:.0} border={} bg={}\n",
             num(b.origin.x),
             num(b.origin.y),
             num(b.size.width),
