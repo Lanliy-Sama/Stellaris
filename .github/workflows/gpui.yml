@@ -38,7 +38,7 @@ jobs:
   anchor:
     name: gpui-anchor-linux
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     steps:
       - name: 🛠️ 检出代码
@@ -56,17 +56,27 @@ jobs:
           key: gpui-rewrite-v2
           cache-on-failure: true
 
-      - name: 📦 安装 Linux 系统依赖（GPUI / Xvfb / 软件渲染 / 像素统计）
+      - name: 📦 安装 Linux 系统依赖（GPUI / EasyTier / Xvfb / 像素统计）
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             build-essential pkg-config libfontconfig-dev \
             libwayland-dev libxkbcommon-dev libxcb1-dev \
             libxkbcommon-x11-dev libvulkan1 \
+            libssl-dev libdbus-1-dev patchelf file \
             mesa-vulkan-drivers libgl1-mesa-dri libegl1 libgles2 \
-            xvfb x11-utils imagemagick protobuf-compiler
+            xvfb x11-utils imagemagick
           echo "Vulkan ICDs:"
           ls -l /usr/share/vulkan/icd.d/ || true
+
+      - name: 📦 安装 protoc 27.3（EasyTier prost 需要 proto3 optional，apt 版 3.12 太旧）
+        run: |
+          set -euo pipefail
+          PB_VERSION=27.3
+          curl -fsSL --retry 10 --retry-all-errors --retry-delay 5 -o /tmp/protoc.zip \
+            "https://github.com/protocolbuffers/protobuf/releases/download/v${PB_VERSION}/protoc-${PB_VERSION}-linux-x86_64.zip"
+          sudo unzip -o -q /tmp/protoc.zip -d /usr/local
+          protoc --version
 
       - name: 🔨 编译 GPUI workspace
         run: cargo build --release
