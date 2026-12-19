@@ -209,7 +209,9 @@ fn masonry(tiles: Vec<AnyElement>, columns: usize, span: usize, gap: f32) -> imp
     let margin = widgets::HOME_BOX_SHADOW_MARGIN;
     canvas(
         move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
-            let inner_width = f32::from(bounds.size.width) - 2.0 * margin;
+            // 画布各边距各多 margin，但内容区宽度应保持原有可用宽度（不加减 margin），
+            // 卡片宽 422 由父级 padding 后的 880 可用宽度算出；坐标另用 margin 补偿。
+            let inner_width = f32::from(bounds.size.width);
             let cell_width = (inner_width - gap * (columns as f32 - 1.0)) / columns as f32;
             let tile_width =
                 (cell_width * span as f32 + gap * (span as f32 - 1.0)).min(inner_width);
