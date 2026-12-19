@@ -260,6 +260,14 @@ fn masonry(tiles: Vec<AnyElement>, columns: usize, span: usize, gap: f32) -> imp
                     margin,
                 )
                 .into_any_element();
+                shadow.layout_as_root(
+                    Size {
+                        width: AvailableSpace::Definite(px(width + 2.0 * margin)),
+                        height: AvailableSpace::Definite(px(height + 2.0 * margin)),
+                    },
+                    window,
+                    cx,
+                );
                 shadow.prepaint_at(origin - point(px(margin), px(margin)), window, cx);
                 tile.prepaint_at(origin, window, cx);
                 placed.push((shadow, tile, origin));
