@@ -1,9 +1,0 @@
-[package]
-name = "stellaris-db"
-version.workspace = true
-edition.workspace = true
-description = "rusqlite persistence layer (10 tables, pure Rust, replaces tauri-plugin-sql)"
-
-[dependencies]
-rusqlite = { version = "0.44.0", features = ["bundled"] }
-serde_json = "1.0.157"

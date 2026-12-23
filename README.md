@@ -1,3 +1,1 @@
 # Stellaris
-
-Clean main branch.
