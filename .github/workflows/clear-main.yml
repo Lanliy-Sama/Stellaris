@@ -1,0 +1,39 @@
+name: "One-shot clear main"
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/clear-main.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  clear:
+    name: clear-main
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Remove all tracked files except README
+        run: |
+          set -euo pipefail
+          git config user.name "Lanliy(AI Edtion)"
+          git config user.email "lanliysama@gmail.com"
+          git rm -r -q --ignore-unmatch . ':!README.md'
+          printf '# Stellaris\n' > README.md
+          git add README.md
+          git status --short | head -30
+          echo "--- working tree files ---"
+          find . -maxdepth 2 -not -path './.git/*' | sort
+          git commit -m "chore: remove all files from main"
+          git push origin main
+          git rm -q .github/workflows/clear-main.yml
+          git commit -m "chore: remove one-shot clear workflow"
+          git push origin main
