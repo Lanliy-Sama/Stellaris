@@ -15,6 +15,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 anyhow = "1"
 # 应用状态与旧库 JSON 行（all_settings / net_config / theme_settings）的读写。
 serde_json = "1.0.157"
+uuid = { version = "1.0", features = ["v4"] }
 stellaris-core = { path = "../stellaris-core" }
 stellaris-db = { path = "../stellaris-db" }
 astral-core = { path = "../astral-core" }
