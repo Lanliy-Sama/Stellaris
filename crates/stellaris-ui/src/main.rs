@@ -5,9 +5,11 @@
 //! Scene 读回为 PNG，并把场景图元导出到日志做场景级几何校验。
 //! 相关环境变量（仅截图模式使用）：`STELLARIS_CAPTURE_LANG`、`STELLARIS_CAPTURE_PLATFORM`。
 
+mod connect;
 mod fonts;
 mod home;
 mod icons;
+mod net;
 mod platform;
 mod scene_dump;
 mod shell;
@@ -31,6 +33,8 @@ const WINDOW_HEIGHT: f32 = 540.0;
 
 fn main() {
     eprintln!("[stellaris] starting");
+    // 预热 EasyTier 的 tokio 运行时（对应旧版 setup，避免首次连接卡住主线程）。
+    net::init();
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx: &mut App| {
