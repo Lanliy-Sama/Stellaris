@@ -9,7 +9,7 @@ use crate::fonts;
 use crate::icons;
 use crate::motion;
 use crate::nav::{self, LeftNav, Liquid, NAV_LABELS};
-use crate::palette::{self, Argb};
+use crate::palette;
 use crate::theme;
 use crate::tokens::*;
 use crate::widgets::{self, h_gap, label};
@@ -69,17 +69,17 @@ impl Shell {
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette();
         let minimize: ClickHandler = Arc::new(cx.listener(
-            |_this: &mut Shell, _event: &ClickEvent, window: &mut Window, _cx: &mut App| {
+            |_this: &mut Shell, _event: &ClickEvent, window: &mut Window, _cx: &mut Context<Shell>| {
                 window.minimize_window();
             },
         ));
         let zoom: ClickHandler = Arc::new(cx.listener(
-            |_this: &mut Shell, _event: &ClickEvent, window: &mut Window, _cx: &mut App| {
+            |_this: &mut Shell, _event: &ClickEvent, window: &mut Window, _cx: &mut Context<Shell>| {
                 window.zoom_window();
             },
         ));
         let close: ClickHandler = Arc::new(cx.listener(
-            |_this: &mut Shell, _event: &ClickEvent, window: &mut Window, _cx: &mut App| {
+            |_this: &mut Shell, _event: &ClickEvent, window: &mut Window, _cx: &mut Context<Shell>| {
                 window.remove_window();
             },
         ));
@@ -130,12 +130,12 @@ impl Shell {
     ) -> AnyElement {
         let content: AnyElement = if index == 0 {
             let on_create: ClickHandler = Arc::new(cx.listener(
-                |_this: &mut Shell, _event: &ClickEvent, _window: &mut Window, _cx: &mut App| {
+                |_this: &mut Shell, _event: &ClickEvent, _window: &mut Window, _cx: &mut Context<Shell>| {
                     // 创建房间对话框在后续里程碑接入。
                 },
             ));
             let on_join: ClickHandler = Arc::new(cx.listener(
-                |_this: &mut Shell, _event: &ClickEvent, _window: &mut Window, _cx: &mut App| {
+                |_this: &mut Shell, _event: &ClickEvent, _window: &mut Window, _cx: &mut Context<Shell>| {
                     // 加入房间对话框在后续里程碑接入。
                 },
             ));
@@ -180,7 +180,7 @@ impl Render for Shell {
             let _ = shell.update(cx, |this, cx| this.select(index, cx));
         });
         let on_avatar: ClickHandler = Arc::new(cx.listener(
-            |_this: &mut Shell, _event: &ClickEvent, _window: &mut Window, _cx: &mut App| {
+            |_this: &mut Shell, _event: &ClickEvent, _window: &mut Window, _cx: &mut Context<Shell>| {
                 // 编辑资料对话框在后续里程碑接入。
             },
         ));
