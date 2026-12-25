@@ -23,9 +23,9 @@ use std::sync::Arc;
 /// 页头内边距：宽屏有悬浮侧栏时左侧 8、右侧保持 24（`PageHeader` 默认 + 宽屏覆盖）。
 pub const HEADER_PAD_TOP: f32 = 12.0;
 pub const HEADER_PAD_BOTTOM: f32 = 8.0;
-/// 页头高度：12 + bodySmall 行高 16 + 8。
-pub const HEADER_HEIGHT: f32 = HEADER_PAD_TOP + 16.0 + HEADER_PAD_BOTTOM;
-/// 列表主体高度：页签区 516 - 页头 36。
+/// 页头高度：12 + 行高 40（最高的子元素是「添加」胶囊）+ 8。
+pub const HEADER_HEIGHT: f32 = HEADER_PAD_TOP + ICON_BUTTON_SIZE + HEADER_PAD_BOTTOM;
+/// 列表主体高度：页签区 516 - 页头 60。
 pub const BODY_HEIGHT: f32 = TAB_BODY_HEIGHT - HEADER_HEIGHT;
 /// `ReorderableListView` 内边距 `(8, 16, 24, 88)`（sectionGap / listBottomWithFab）。
 pub const LIST_PAD_TOP: f32 = SECTION_GAP;
@@ -143,7 +143,7 @@ pub fn servers_page(view: ServersView) -> AnyElement {
         .into_any_element()
 }
 
-/// `PageHeader`：左侧状态副标题（ellipsis）+ 右侧操作（宽屏）。
+/// `PageHeader`：左侧状态副标题（ellipsis，在 40 高的行内垂直居中）+ 右侧操作（宽屏）。
 fn page_header(view: &ServersView) -> Div {
     let palette = theme::palette();
     let mut header = div()
@@ -470,9 +470,9 @@ mod tests {
 
     #[test]
     fn servers_page_geometry_matches_flutter() {
-        // 页头 12 + 16 + 8 = 36；主体 = 516 - 36 = 480。
-        assert_eq!(HEADER_HEIGHT, 36.0);
-        assert_eq!(BODY_HEIGHT, 480.0);
+        // 页头 12 + 40（动作行最高子元素）+ 8 = 60；主体 = 516 - 60 = 456。
+        assert_eq!(HEADER_HEIGHT, 60.0);
+        assert_eq!(BODY_HEIGHT, 456.0);
         // 列表内边距 (8, 16, 24, 88)。
         assert_eq!(LIST_PAD_TOP, 16.0);
         assert_eq!(LIST_PAD_BOTTOM, 88.0);
@@ -482,7 +482,6 @@ mod tests {
         // M3 Switch 几何。
         assert_eq!((SWITCH_TRACK_W, SWITCH_TRACK_H), (52.0, 32.0));
         assert_eq!((SWITCH_THUMB_OFF, SWITCH_THUMB_ON), (16.0, 24.0));
-        // 页头右侧动作：40 + 8 + 40 + 8 + 胶囊（≥ 40）。
         assert_eq!(ICON_BUTTON_SIZE, 40.0);
     }
 

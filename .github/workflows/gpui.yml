@@ -118,7 +118,6 @@ jobs:
           cat "$RUNNER_TEMP/gpui.log" || true
 
           kill "$APP_PID" 2>/dev/null || true
-          kill "$XVFB_PID" 2>/dev/null || true
 
           if [ "$CAPTURED" -ne 1 ]; then
             echo "::error::应用未写出 GPU 读回截图，详见 gpui.log"
@@ -209,6 +208,62 @@ jobs:
           fi
           echo "ALL_ASSERTIONS_PASSED"
 
+          # ---- 服务器页第二场景：初始页签 = 服务器 + 离线示例数据 ----
+          echo "----- servers scene capture -----"
+          rm -f "$GITHUB_WORKSPACE/gpui-servers.png"
+          export GPUI_CAPTURE_PATH="$GITHUB_WORKSPACE/gpui-servers.png"
+          export STELLARIS_TAB=servers
+          export STELLARIS_SAMPLE_SERVERS=1
+          "$BIN" > "$RUNNER_TEMP/gpui-servers.log" 2>&1 &
+          APP_PID=$!
+          CAPTURED=0
+          for _ in $(seq 1 60); do
+            if [ -s "$GPUI_CAPTURE_PATH" ]; then CAPTURED=1; break; fi
+            if ! kill -0 "$APP_PID" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          echo "----- gpui-servers.log（服务器页场景导出）-----"
+          cat "$RUNNER_TEMP/gpui-servers.log" || true
+          kill "$APP_PID" 2>/dev/null || true
+
+          if [ "$CAPTURED" -ne 1 ]; then
+            echo "::error::服务器页未写出读回截图，详见 gpui-servers.log"
+            exit 1
+          fi
+
+          PNG="$GPUI_CAPTURE_PATH"
+          LOG="$RUNNER_TEMP/gpui-servers.log"
+          echo "----- servers pixel stats -----"
+          identify "$PNG"
+          convert "$PNG" -format "colors=%k mean=%[fx:mean]\n" info:
+          SCOLORS=$(convert "$PNG" -format "%k" info: 2>/dev/null || echo 0)
+          if [ "$SCOLORS" -le 1 ]; then
+            echo "::error::服务器页读回截图为单色"
+            exit 1
+          fi
+
+          # 页头区背景与「添加」胶囊 accent（胶囊 y 56..96，右缘 916）。
+          expect "servers header background"              300  76  230 222 214
+          expect "servers add pill accent"                876  76  154 127 112
+          # 首张卡片（y 120 起，高约 84）的 card 底色，取文字区右侧的空白。
+          expect "servers card body"                      700 160  255 255 255
+
+          echo "----- servers scene assertions -----"
+          # 卡片：x 100..920，y 120 起，圆角 18。
+          scene_expect 'Q [0-9]+ x=100\.0 y=120\.0 w=820\.0 h=8[0-9]\.[0-9] r=18\.0,18\.0,18\.0,18\.0 ' 'server card 820 wide r18 @ (100,120)'
+          # 状态色条 4×20 r2（未知状态 → textTertiary）。
+          scene_expect 'Q [0-9]+ x=112\.0 y=13[0-3]\.[0-9] w=4\.0 h=20\.0 bw=0,0,0,0 r=2\.0,2\.0,2\.0,2\.0 ' 'status bar 4x20 r2 on first card'
+          # M3 开关轨道 52×32 r16、2px 描边（x = 100+12+700+4 = 816）。
+          scene_expect 'Q [0-9]+ x=816\.0 y=14[4-8]\.[0-9] w=52\.0 h=32\.0 bw=2,2,2,2 r=16\.0,16\.0,16\.0,16\.0 ' 'M3 switch track 52x32 r16 border2'
+          # 页头副标题从内容左缘 100 开始。
+          scene_expect 'T x=10[0-9]\.[0-9] ' 'servers subtitle glyph near x=100'
+
+          if [ "$FAIL" -ne 0 ]; then
+            echo "::error::服务器页校准未通过（见上方 FAIL 行）"
+            exit 1
+          fi
+          echo "ALL_SERVER_ASSERTIONS_PASSED"
+
       - name: 📦 整理可执行文件
         if: success()
         run: |
@@ -232,9 +287,11 @@ jobs:
           name: gpui-home-capture
           path: |
             gpui-home.png
+            gpui-servers.png
             gpui-capture.txt
             gpui-pixel-stats.txt
             ${{ runner.temp }}/gpui.log
+            ${{ runner.temp }}/gpui-servers.log
             ${{ runner.temp }}/xvfb.log
           if-no-files-found: warn
           retention-days: 14
