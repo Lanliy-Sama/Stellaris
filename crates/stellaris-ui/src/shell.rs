@@ -2,7 +2,7 @@
 //!
 //! 对应 Flutter `ui/shell/shell.dart`（宽屏分支）、`widgets/desktop_title_bar.dart`、
 //! `widgets/chrome_bar.dart`、`widgets/window_button.dart`、`shell_tab_pane.dart`。
-//! 窄屏（< 600）的底栏布局在后续里程碑移植。
+//! 页签区用绝对定位铺满标题栏以下（确定高度，与 Flutter 的 `Expanded` 等价）。
 
 use crate::dashboard::{self, ClickHandler};
 use crate::fonts;
@@ -113,7 +113,7 @@ impl Shell {
     /// 页签内容区：先画退场的旧页，再把当前页画在最上层（`ShellTabStack`）。
     fn tab_body(&self, window_width: f32, cx: &mut Context<Self>) -> gpui::Div {
         let page_width = window_width - SIDE_NAV_WIDTH;
-        let mut body = div().flex_1().min_h_0().w_full().relative();
+        let mut body = div().size_full().relative();
         if let Some(previous) = self.previous {
             body = body.child(self.tab_pane(previous, false, page_width, cx));
         }
@@ -198,10 +198,17 @@ impl Render for Shell {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .flex()
-                            .flex_col()
+                            .relative()
                             .child(self.title_bar(cx))
-                            .child(self.tab_body(width, cx)),
+                            // 页签区绝对定位铺满标题栏以下：高度确定，不依赖嵌套百分比。
+                            .child(
+                                self.tab_body(width, cx)
+                                    .absolute()
+                                    .top(px(TITLE_BAR_HEIGHT))
+                                    .left_0()
+                                    .right_0()
+                                    .bottom_0(),
+                            ),
                     ),
             )
             .child(nav::left_nav(LeftNav { liquid: self.liquid, on_select, on_avatar }))
@@ -251,7 +258,9 @@ mod tests {
         // 底行 = 胶囊 60；风景卡与底行之间 16。
         let pill_top = content_bottom - dashboard::PILL_HEIGHT;
         assert_eq!(pill_top, 484.0);
+        // 风景卡底边 = 底行顶 - 16 → 高 412。
         assert_eq!(pill_top - SPACE_16, 468.0);
+        assert_eq!(pill_top - SPACE_16 - content_top, 412.0);
         // 侧栏胶囊：68 宽，4 项 × 64 + 上下 10。
         assert_eq!(nav::CAPSULE_WIDTH, 68.0);
         assert_eq!(nav::CAPSULE_INSET, 12.0);
