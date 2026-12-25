@@ -9,12 +9,15 @@
 
 use crate::dashboard::ClickHandler;
 use crate::icons;
-use crate::palette::{self, text, Argb};
+use crate::palette::{self, text};
 use crate::shell::TAB_BODY_HEIGHT;
 use crate::theme;
 use crate::tokens::*;
 use crate::widgets::{self, h_gap, label, label_ellipsis, v_gap, BorderWidth};
-use gpui::{AnyElement, Div, Hsla, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px};
+use gpui::{
+    AnyElement, Div, FluentBuilder, Hsla, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, div, px,
+};
 use std::sync::Arc;
 
 /// 页头内边距：宽屏有悬浮侧栏时左侧 8、右侧保持 24（`PageHeader` 默认 + 宽屏覆盖）。
@@ -164,7 +167,11 @@ fn page_header(view: &ServersView) -> Div {
         );
     if !view.rows.is_empty() {
         header = header
-            .child(glass_icon_button("servers-refresh", icons::REFRESH, view.on_refresh.clone()))
+            .child(glass_icon_button(
+                "servers-refresh",
+                icons::REFRESH,
+                view.on_refresh.clone(),
+            ))
             .child(h_gap(SPACE_8));
     }
     header = header
@@ -256,7 +263,11 @@ fn empty_state(view: &ServersView) -> Div {
         .items_center()
         .justify_center()
         .p(px(SPACE_32))
-        .child(icons::icon(icons::DNS_OUTLINED, 64.0, palette.text_tertiary.hsla()))
+        .child(icons::icon(
+            icons::DNS_OUTLINED,
+            64.0,
+            palette.text_tertiary.hsla(),
+        ))
         .child(v_gap(SPACE_16))
         .child(label(
             "暂无服务器",
@@ -306,89 +317,87 @@ fn server_card(row: &ServerRow) -> Div {
     let show_address = !row.name.trim().eq_ignore_ascii_case(row.url.trim());
     let name_spec = palette::TextStyleSpec::new(FONT_EMPHASIS, 600.0, 0.25, 1.45);
     let address = row.url.clone();
-    let latency_text = row.latency.map(|ms| format!("{ms}ms")).unwrap_or_else(|| "--".to_owned());
-    div()
-        .mb(px(SPACE_8))
-        .child(widgets::card(
-            div()
-                .w_full()
-                .pl(px(CARD_INNER[0]))
-                .pt(px(CARD_INNER[1]))
-                .pr(px(CARD_INNER[2]))
-                .pb(px(CARD_INNER[3]))
-                .flex()
-                .items_center()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .child(
-                            div()
-                                .w_full()
-                                .flex()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .w(px(STATUS_BAR_W))
-                                        .h(px(STATUS_BAR_H))
-                                        .flex_shrink_0()
-                                        .rounded(px(2.0))
-                                        .bg(status_color),
-                                )
-                                .child(h_gap(10.0))
-                                .child(label_ellipsis(
-                                    SharedString::from(row.name.clone()),
-                                    name_spec,
-                                    palette.text_primary.hsla(),
-                                )),
-                        )
-                        .child_when(show_address, |line| {
-                            line.child(
+    let latency_text = row
+        .latency
+        .map(|ms| format!("{ms}ms"))
+        .unwrap_or_else(|| "--".to_owned());
+    div().mb(px(SPACE_8)).child(widgets::card(
+        div()
+            .w_full()
+            .pl(px(CARD_INNER[0]))
+            .pt(px(CARD_INNER[1]))
+            .pr(px(CARD_INNER[2]))
+            .pb(px(CARD_INNER[3]))
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .child(
                                 div()
-                                    .w_full()
-                                    .pl(px(SPACE_16))
-                                    .pt(px(SPACE_4))
-                                    .child(label_ellipsis(
-                                        SharedString::from(address),
-                                        text::BODY_SMALL,
-                                        palette.text_secondary.hsla(),
-                                    )),
+                                    .w(px(STATUS_BAR_W))
+                                    .h(px(STATUS_BAR_H))
+                                    .flex_shrink_0()
+                                    .rounded(px(2.0))
+                                    .bg(status_color),
                             )
-                        })
-                        .child(
+                            .child(h_gap(10.0))
+                            .child(label_ellipsis(
+                                SharedString::from(row.name.clone()),
+                                name_spec,
+                                palette.text_primary.hsla(),
+                            )),
+                    )
+                    // 地址独占一整行（名称即地址时省略）。
+                    .when(show_address, |column| {
+                        column.child(
                             div()
                                 .w_full()
                                 .pl(px(SPACE_16))
                                 .pt(px(SPACE_4))
-                                .flex()
-                                .items_center()
-                                .child(label(
-                                    latency_text,
-                                    text::LABEL_MEDIUM,
+                                .child(label_ellipsis(
+                                    SharedString::from(address),
+                                    text::BODY_SMALL,
                                     palette.text_secondary.hsla(),
-                                ))
-                                .child(h_gap(SPACE_4))
-                                .child(label(
-                                    "·",
-                                    text::LABEL_MEDIUM,
-                                    palette.text_tertiary.hsla(),
-                                ))
-                                .child(h_gap(SPACE_4))
-                                .child(label(
-                                    row.status.label(),
-                                    text::LABEL_MEDIUM,
-                                    status_color,
                                 )),
-                        ),
-                )
-                .child(h_gap(SPACE_4))
-                .child(switch_widget(row.enable))
-                .child(h_gap(SPACE_4))
-                .child(menu_button()),
-        ))
+                        )
+                    })
+                    .child(
+                        div()
+                            .w_full()
+                            .pl(px(SPACE_16))
+                            .pt(px(SPACE_4))
+                            .flex()
+                            .items_center()
+                            .child(label(
+                                latency_text,
+                                text::LABEL_MEDIUM,
+                                palette.text_secondary.hsla(),
+                            ))
+                            .child(h_gap(SPACE_4))
+                            .child(label(
+                                "·",
+                                text::LABEL_MEDIUM,
+                                palette.text_tertiary.hsla(),
+                            ))
+                            .child(h_gap(SPACE_4))
+                            .child(label(row.status.label(), text::LABEL_MEDIUM, status_color)),
+                    ),
+            )
+            .child(h_gap(SPACE_4))
+            .child(switch_widget(row.enable))
+            .child(h_gap(SPACE_4))
+            .child(menu_button()),
+    ))
 }
 
 /// Material 3 Switch（静止态几何）：轨道 52×32 圆角 16，滑块关 16 / 开 24。
@@ -443,7 +452,11 @@ fn menu_button() -> Div {
         .justify_center()
         .hover(move |style| style.bg(hover))
         .cursor_pointer()
-        .child(icons::icon(icons::MORE_VERT, 20.0, palette.text_primary.hsla()))
+        .child(icons::icon(
+            icons::MORE_VERT,
+            20.0,
+            palette.text_primary.hsla(),
+        ))
 }
 
 #[cfg(test)]
@@ -485,7 +498,7 @@ mod tests {
             "3 台 · 0 在线 · 尚未检测"
         );
         assert_eq!(
-            header_subtitle(&view(rows, Some("08:15".to_owned()))),
+            header_subtitle(&view(rows, Some("08:15"))),
             "3 台 · 0 在线 · 上次检测 08:15"
         );
     }
