@@ -15,6 +15,7 @@ use crate::motion;
 use crate::paint::{self, GradientStop, Shadow};
 use crate::palette::{self, text, Argb};
 use crate::platform;
+use crate::shell::{TAB_BODY_HEIGHT, TITLE_BAR_HEIGHT};
 use crate::theme;
 use crate::tokens::*;
 use crate::widgets::{self, h_gap, label, label_ellipsis, v_gap};
@@ -38,6 +39,9 @@ pub const SCENERY_OVERLAY: [(f32, Argb); 3] = [
 pub const PILL_HEIGHT: f32 = 60.0;
 /// 风景卡与底行的间隔（`SizedBox(height: 16)`）。
 pub const SCENERY_BOTTOM_GAP: f32 = SPACE_16;
+/// 风景卡宽度：内容区宽（940 - 侧栏占位 92 - 左 8 - 右 16 - 主体右 4 = 820）。
+pub const SCENERY_WIDTH: f32 =
+    WINDOW_WIDTH - SIDE_NAV_WIDTH - PAGE_PADDING_H_WITH_SIDE_NAV - SPACE_16 - SPACE_4;
 /// 页面内容区高度：页签区 516 - 上内边距 12 - 下内边距 16。
 pub const CONTENT_BLOCK_HEIGHT: f32 = TAB_BODY_HEIGHT - SPACE_12 - SPACE_16;
 /// 风景卡高度：内容区高 488 - 底行 60 - 间隔 16（Flutter `Expanded` 的结果）。
@@ -289,8 +293,11 @@ mod tests {
 
     #[test]
     fn scenery_geometry_matches_flutter() {
-        // 内容区高 488 = 516 - 12 - 16；风景卡 = 488 - 60 - 16 = 412。
+        // 内容区 820×488 = 页签区 848×516 - 内边距 (8, 12, 20, 16)。
+        assert_eq!(SCENERY_WIDTH, 820.0);
         assert_eq!(CONTENT_BLOCK_HEIGHT, 488.0);
+        assert_eq!(TITLE_BAR_HEIGHT + TAB_BODY_HEIGHT, 560.0);
+        // 风景卡 = 488 - 60 - 16 = 412。
         assert_eq!(SCENERY_HEIGHT, 412.0);
         assert_eq!(SCENERY_TEXT_WIDTH, 780.0);
         // 文案块高 = 24×1.2 + 8 + 14×1.35 = 55.7；底边距 20 → 顶 = 412 - 20 - 55.7。
