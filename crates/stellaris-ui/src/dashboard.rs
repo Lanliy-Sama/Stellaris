@@ -4,9 +4,10 @@
 //! `widgets/dashboard_home_panel.dart`（`_IdleHome`）、`dashboard_scenery_card.dart`、
 //! `dashboard_create_join_pill.dart`。
 //!
-//! 布局采用确定高度：风景卡与底行都相对页面容器绝对定位
-//! （底行固定 60 高，风景卡铺满其余空间），与 Flutter `Expanded` 的结果逐像素一致，
-//! 也避免了嵌套百分比高度在 taffy 中的解析不确定性。
+//! 布局策略：窗口尺寸固定 940×560，内容区（820×488）内全部使用流内 + 显式像素
+//! 高度（风景卡 412、间隔 16、底行 60），与 Flutter `Expanded` 的结果逐像素一致；
+//! 这样只有一个 absolute 层级（风景卡内部的图片/遮罩/文案），避开 taffy 嵌套
+//! 绝对定位的偏移重复累计问题（run 42–46 场景导出对账的结论）。
 
 use crate::assets;
 use crate::icons;
@@ -20,7 +21,7 @@ use crate::widgets::{self, h_gap, label, label_ellipsis, v_gap};
 use gpui::{
     Animation, AnimationExt, AnyElement, Bounds, ClickEvent, ElementId, InteractiveElement,
     IntoElement, ObjectFit, ParentElement, Pixels, SharedString, StatefulInteractiveElement,
-    Styled, StyledImage, canvas, div, img, point, px, size,
+    Styled, canvas, div, img, point, px, size,
 };
 use std::sync::Arc;
 
@@ -35,8 +36,20 @@ pub const SCENERY_OVERLAY: [(f32, Argb); 3] = [
 
 /// 底行高度（版本信息与胶囊同一行，底部对齐）。
 pub const PILL_HEIGHT: f32 = 60.0;
-/// 风景卡底边距底行的间隔（`SizedBox(height: 16)`）。
-pub const SCENERY_BOTTOM_GAP: f32 = PILL_HEIGHT + SPACE_16;
+/// 风景卡与底行的间隔（`SizedBox(height: 16)`）。
+pub const SCENERY_BOTTOM_GAP: f32 = SPACE_16;
+/// 页面内容区高度：页签区 516 - 上内边距 12 - 下内边距 16。
+pub const CONTENT_BLOCK_HEIGHT: f32 = TAB_BODY_HEIGHT - SPACE_12 - SPACE_16;
+/// 风景卡高度：内容区高 488 - 底行 60 - 间隔 16（Flutter `Expanded` 的结果）。
+pub const SCENERY_HEIGHT: f32 = CONTENT_BLOCK_HEIGHT - PILL_HEIGHT - SCENERY_BOTTOM_GAP;
+/// 风景卡文案块宽度：卡宽 820 - 左右各 20。
+pub const SCENERY_TEXT_WIDTH: f32 = SCENERY_WIDTH - 2.0 * SPACE_20;
+/// 风景卡文案块顶部：卡高 412 - 底边距 20 - 文案块高（28.8 + 8 + 18.9）。
+///
+/// Flutter 用 `Positioned(bottom: 20)` 锚底；这里换算成 top 定位，避开
+/// absolute bottom 的偏移累计问题，结果逐像素一致。
+pub const SCENERY_TEXT_TOP: f32 =
+    SCENERY_HEIGHT - SPACE_20 - (24.0 * 1.2 + SPACE_8 + 14.0 * 1.35);
 
 pub struct Dashboard {
     pub username: String,
@@ -47,20 +60,8 @@ pub struct Dashboard {
     pub entrance_epoch: usize,
 }
 
-/// 宽屏联机页：页面内边距 `(8, 12, 16, 16)`，主体右侧再留 4。
+/// 宽屏联机页：页面内边距 `(8, 12, 20, 16)`（原版主体右侧 4 并入右内边距）。
 pub fn dashboard_idle(dash: Dashboard) -> AnyElement {
-    div()
-        .size_full()
-        .pl(px(PAGE_PADDING_H_WITH_SIDE_NAV))
-        .pt(px(SPACE_12))
-        .pr(px(SPACE_16))
-        .pb(px(SPACE_16))
-        .child(div().relative().size_full().pr(px(SPACE_4)).child(idle_home(dash)))
-        .into_any_element()
-}
-
-/// `_IdleHome`：风景卡铺满底行以上的全部空间；底行贴底。
-fn idle_home(dash: Dashboard) -> gpui::Div {
     let username = if dash.username.trim().is_empty() {
         "Player"
     } else {
@@ -68,16 +69,16 @@ fn idle_home(dash: Dashboard) -> gpui::Div {
     };
     div()
         .size_full()
-        .relative()
-        .child(
-            scenery_card(username)
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .bottom(px(SCENERY_BOTTOM_GAP)),
-        )
-        .child(bottom_row(&dash).absolute().left_0().right_0().bottom_0())
+        .flex()
+        .flex_col()
+        .pl(px(PAGE_PADDING_H_WITH_SIDE_NAV))
+        .pt(px(SPACE_12))
+        .pr(px(SPACE_16 + SPACE_4))
+        .pb(px(SPACE_16))
+        .child(scenery_card(username).w_full().h(px(SCENERY_HEIGHT)).flex_shrink_0())
+        .child(v_gap(SCENERY_BOTTOM_GAP))
+        .child(bottom_row(&dash).w_full().h(px(PILL_HEIGHT)).flex_shrink_0())
+        .into_any_element()
 }
 
 /// `DailySceneryCard`：圆角 20、图片等比裁切铺满、自上而下的压暗遮罩、左下角文案。
@@ -118,7 +119,6 @@ fn scenery_card(username: &str) -> gpui::Div {
 
     let white = Argb::rgb(255, 255, 255);
     div()
-        .size_full()
         .relative()
         .rounded(px(RADIUS_LG))
         .overflow_hidden()
@@ -135,8 +135,8 @@ fn scenery_card(username: &str) -> gpui::Div {
             div()
                 .absolute()
                 .left(px(SPACE_20))
-                .right(px(SPACE_20))
-                .bottom(px(SPACE_20))
+                .top(px(SCENERY_TEXT_TOP))
+                .w(px(SCENERY_TEXT_WIDTH))
                 .flex()
                 .flex_col()
                 .child(label(
@@ -175,9 +175,10 @@ fn bottom_row(dash: &Dashboard) -> gpui::Div {
             div()
                 .flex_1()
                 .min_w_0()
-                .h_full()
+                .h(px(PILL_HEIGHT))
                 .flex()
                 .flex_col()
+                .justify_end()
                 .child(label(
                     format!("v{}", dash.version),
                     text::LABEL_MEDIUM,
@@ -283,8 +284,17 @@ mod tests {
         // 外层留白 8 + 可点区 44 + 8 = 60；胶囊半径取高度一半。
         assert_eq!(PILL_HEIGHT, 60.0);
         assert_eq!(SPACE_8 + 44.0 + SPACE_8, 60.0);
-        // 风景卡底边 = 底行顶 - 16。
-        assert_eq!(SCENERY_BOTTOM_GAP, 76.0);
+        assert_eq!(SCENERY_BOTTOM_GAP, 16.0);
+    }
+
+    #[test]
+    fn scenery_geometry_matches_flutter() {
+        // 内容区高 488 = 516 - 12 - 16；风景卡 = 488 - 60 - 16 = 412。
+        assert_eq!(CONTENT_BLOCK_HEIGHT, 488.0);
+        assert_eq!(SCENERY_HEIGHT, 412.0);
+        assert_eq!(SCENERY_TEXT_WIDTH, 780.0);
+        // 文案块高 = 24×1.2 + 8 + 14×1.35 = 55.7；底边距 20 → 顶 = 412 - 20 - 55.7。
+        assert!((SCENERY_TEXT_TOP - 336.3).abs() < 1e-4);
     }
 
     #[test]
