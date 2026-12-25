@@ -35,6 +35,17 @@ pub const CONTENT_WIDTH: f32 = WINDOW_WIDTH - SIDE_NAV_WIDTH;
 pub const WINDOW_BUTTON_WIDTH: f32 = 46.0;
 pub const WINDOW_BUTTON_HEIGHT: f32 = 32.0;
 
+/// 页签代号：截图 / 调试时 `STELLARIS_TAB` 支持的三种写法之一。
+fn tab_index_from_env_name(tab: &str) -> Option<usize> {
+    match tab {
+        "home" | "dashboard" | "联机" => Some(0),
+        "servers" | "服务器" => Some(1),
+        "favorites" | "收藏" => Some(2),
+        "settings" | "设置" => Some(3),
+        _ => None,
+    }
+}
+
 pub struct Shell {
     /// 当前导航页索引。
     pub selected: usize,
@@ -52,13 +63,11 @@ pub struct Shell {
 
 impl Shell {
     pub fn new(username: String, cx: &mut Context<Self>) -> Self {
-        // 无头截图可指定初始页签（`STELLARIS_TAB=servers` / 序号）。
+        // 无头截图可指定初始页签：代号（servers）、序号（1）或导航标签（服务器）。
         let selected = std::env::var("STELLARIS_TAB")
             .ok()
             .and_then(|tab| {
-                NAV_LABELS
-                    .iter()
-                    .position(|label| *label == tab)
+                tab_index_from_env_name(&tab)
                     .or_else(|| tab.parse::<usize>().ok())
             })
             .map(|index| index.min(NAV_LABELS.len() - 1))
@@ -321,6 +330,15 @@ mod tests {
         // Padding 12 + SizedBox 8 = 20，相对标题栏左缘（即侧栏占位之后）。
         assert_eq!(SPACE_12 + SPACE_8, 20.0);
         assert_eq!(SIDE_NAV_WIDTH + SPACE_12 + SPACE_8, 112.0);
+    }
+
+    #[test]
+    fn tab_env_names_resolve_to_indices() {
+        assert_eq!(tab_index_from_env_name("servers"), Some(1));
+        assert_eq!(tab_index_from_env_name("服务器"), Some(1));
+        assert_eq!(tab_index_from_env_name("home"), Some(0));
+        assert_eq!(tab_index_from_env_name("settings"), Some(3));
+        assert_eq!(tab_index_from_env_name("bogus"), None);
     }
 
     #[test]
