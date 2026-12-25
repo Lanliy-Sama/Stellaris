@@ -1,0 +1,26 @@
+/// 应用常量定义
+class AppConstants {
+  AppConstants._();
+
+  static const Duration pingTimeout = Duration(seconds: 5);
+
+  // 主机名过滤（中继节点不进成员列表）
+  static const String publicServerHostname = 'PublicServer';
+
+  // GitHub 更新检测（https://github.com/StellarisNext/StellarisGame/releases）
+  static const String githubOwner = 'StellarisNext';
+  static const String githubRepo = 'StellarisGame';
+  static const String githubReleasesUrl =
+      'https://api.github.com/repos/$githubOwner/$githubRepo/releases?per_page=20';
+  static const String githubReleasesPage =
+      'https://github.com/$githubOwner/$githubRepo/releases';
+  static const String githubRepoPage =
+      'https://github.com/$githubOwner/$githubRepo';
+  static const String githubIssuesPage =
+      'https://github.com/$githubOwner/$githubRepo/issues';
+  static const String githubGameAdaptIssueUrl =
+      'https://github.com/$githubOwner/$githubRepo/issues/new?template=game-adapt.yml';
+
+  /// 官网下载页（「前往下载」入口）。
+  static const String downloadPageUrl = 'https://next.astral.fan/game/';
+}

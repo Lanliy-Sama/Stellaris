@@ -1,0 +1,181 @@
+import 'package:stellaris_game/config/app_dimensions.dart';
+import 'package:stellaris_game/data/services/connection/connection_service.dart';
+import 'package:stellaris_game/data/services/room/node_management_service.dart';
+import 'package:stellaris_game/data/services/games/open_games_service.dart';
+import 'package:stellaris_game/data/state/room_state.dart';
+import 'package:stellaris_game/di.dart';
+import 'package:stellaris_game/ui/widgets/dashboard_home_panel.dart';
+import 'package:stellaris_game/ui/widgets/room_members_section.dart';
+import 'package:stellaris_game/ui/widgets/room_open_games_panel.dart';
+import 'package:flutter/material.dart';
+import 'package:signals/signals_flutter.dart';
+
+import 'dashboard_room_view.dart';
+
+class DashboardNarrowLayout extends StatelessWidget {
+  const DashboardNarrowLayout({
+    super.key,
+    required this.nodeManagement,
+    required this.roomState,
+    required this.callbacks,
+    this.scrollController,
+  });
+
+  final NodeManagementService nodeManagement;
+  final RoomState roomState;
+  final DashboardCallbacks callbacks;
+
+  /// Shell 注入的滚动控制器：重按当前 Tab 时用它回到顶部。
+  final ScrollController? scrollController;
+
+  @override
+  Widget build(BuildContext context) {
+    return Watch((context) {
+      final view = DashboardRoomView(
+        roomState: roomState,
+        connection: getIt<ConnectionService>(),
+      );
+
+      final username = nodeManagement.currentUsername.value.trim();
+
+      if (!view.showRoom) {
+        return Column(
+          children: [
+            Expanded(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  AppDimensions.pagePaddingH,
+                  AppDimensions.sectionGap,
+                  AppDimensions.pagePaddingH,
+                  AppDimensions.listBottomWithNav(context),
+                ),
+                child: DashboardHomePanel(
+                  isConnected: false,
+                  username: nodeManagement.currentUsername.value,
+                  callbacks: callbacks,
+                ),
+              ),
+            ),
+          ],
+        );
+      }
+
+      final active = view.session!;
+      return CustomScrollView(
+        key: const PageStorageKey<String>('dashboard_narrow_scroll'),
+        controller: scrollController,
+        physics: const ClampingScrollPhysics(),
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(
+              AppDimensions.pagePaddingH,
+              AppDimensions.sectionGap,
+              AppDimensions.pagePaddingH,
+              AppDimensions.space8,
+            ),
+            sliver: SliverToBoxAdapter(
+              child: _NarrowRoomHeader(
+                roomState: roomState,
+                isLinking: view.isLinking,
+                username: username,
+                gameId: active.gameId,
+                callbacks: callbacks,
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(
+              AppDimensions.pagePaddingH,
+              AppDimensions.space8,
+              AppDimensions.pagePaddingH,
+              AppDimensions.space8,
+            ),
+            sliver: SliverToBoxAdapter(
+              child: _NarrowOpenGamesSlot(
+                gameId: active.gameId,
+                isConnected: view.isConnected,
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              AppDimensions.pagePaddingH,
+              8,
+              AppDimensions.pagePaddingH,
+              AppDimensions.listBottomWithNav(context),
+            ),
+            sliver: RoomMembersSliver(
+              roomState: roomState,
+              nodeManagement: nodeManagement,
+            ),
+          ),
+        ],
+      );
+    });
+  }
+}
+
+class _NarrowRoomHeader extends StatelessWidget {
+  const _NarrowRoomHeader({
+    required this.roomState,
+    required this.isLinking,
+    required this.username,
+    required this.gameId,
+    required this.callbacks,
+  });
+
+  final RoomState roomState;
+  final bool isLinking;
+  final String username;
+  final String gameId;
+  final DashboardCallbacks callbacks;
+
+  @override
+  Widget build(BuildContext context) {
+    return Watch((context) {
+      return DashboardHomePanel(
+        isConnected: true,
+        isLinking: isLinking,
+        username: username,
+        roomDisplayName: roomState.activeRoomDisplayLabel,
+        roomGameId: gameId,
+        roomShortCode: roomState.activeShareCode,
+        callbacks: callbacks,
+      );
+    });
+  }
+}
+
+class _NarrowOpenGamesSlot extends StatelessWidget {
+  const _NarrowOpenGamesSlot({
+    required this.gameId,
+    required this.isConnected,
+  });
+
+  final String gameId;
+
+  /// 开房面板只在传输可用后展示：建联途中没数据可看，提前展示只会闪一下空卡。
+  final bool isConnected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Watch((context) {
+      final openGames = getIt<OpenGamesService>();
+      final openListings = openGames.listings.value;
+      final showOpenGames =
+          isConnected && (openGames.isActive || openListings.isNotEmpty);
+      if (!showOpenGames) return const SizedBox.shrink();
+      final openGamesHeight = openListings.isEmpty ? 72.0 : 220.0;
+      return AnimatedSize(
+        duration: AppDimensions.motionPage,
+        curve: Curves.easeOutCubic,
+        alignment: Alignment.topCenter,
+        child: SizedBox(
+          height: openGamesHeight,
+          width: double.infinity,
+          child: RoomOpenGamesPanel(compact: true, gameId: gameId),
+        ),
+      );
+    });
+  }
+}

@@ -1,0 +1,14 @@
+# 用户明确要求的不可修改基线：nightly + Cranelift + x86-64-v4。
+# 与旧 Tauri 版一致；Android aarch64 的 +lse 基线另行保留。
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = [
+    "-Zcodegen-backend=cranelift",
+    "-Ctarget-cpu=x86-64-v4",
+]
+
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+    "-Zcodegen-backend=cranelift",
+    "-Ctarget-cpu=x86-64-v4",
+]
