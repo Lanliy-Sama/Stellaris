@@ -1,0 +1,277 @@
+//! 主壳：桌面标题栏 + 页签内容区 + 悬浮侧栏。
+//!
+//! 对应 Flutter `ui/shell/shell.dart`（宽屏分支）、`widgets/desktop_title_bar.dart`、
+//! `widgets/chrome_bar.dart`、`widgets/window_button.dart`、`shell_tab_pane.dart`。
+//! 窄屏（< 600）的底栏布局在后续里程碑移植。
+
+use crate::dashboard::{self, ClickHandler};
+use crate::fonts;
+use crate::icons;
+use crate::motion;
+use crate::nav::{self, LeftNav, Liquid, NAV_LABELS};
+use crate::palette::{self, Argb};
+use crate::theme;
+use crate::tokens::*;
+use crate::widgets::{self, h_gap, label};
+use gpui::{
+    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, ElementId, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, Render, Stateful, StatefulInteractiveElement, Styled,
+    Window, div, px,
+};
+use std::sync::Arc;
+use std::time::Instant;
+
+/// 桌面窗口标题栏高度（`ChromeBar(minHeight: 44)`）。
+pub const TITLE_BAR_HEIGHT: f32 = 44.0;
+/// 窗口控制按钮尺寸（`WindowButton`）。
+pub const WINDOW_BUTTON_WIDTH: f32 = 46.0;
+pub const WINDOW_BUTTON_HEIGHT: f32 = 32.0;
+
+pub struct Shell {
+    /// 当前导航页索引。
+    pub selected: usize,
+    /// 上一次切换前的页面：负责播放退场动画。
+    pub previous: Option<usize>,
+    pub liquid: Liquid,
+    pub username: String,
+    /// 页签切换代数：每次 +1，让进出场的动画元素从头播放。
+    pub switch_epoch: u64,
+    /// 本次切换方向：+1 新页在右，-1 在左。
+    pub direction: f32,
+}
+
+impl Shell {
+    pub fn new(username: String, cx: &mut Context<Self>) -> Self {
+        Shell {
+            selected: 0,
+            previous: None,
+            liquid: Liquid::new(NAV_LABELS.len(), 0, cx.reduce_motion()),
+            username,
+            switch_epoch: 0,
+            direction: 1.0,
+        }
+    }
+
+    fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index == self.selected || index >= NAV_LABELS.len() {
+            // 重按当前页：滚动容器移植后在这里回到顶部。
+            return;
+        }
+        self.direction = if index > self.selected { 1.0 } else { -1.0 };
+        self.previous = Some(self.selected);
+        self.selected = index;
+        self.liquid.select(index, Instant::now());
+        self.switch_epoch += 1;
+        cx.notify();
+    }
+
+    /// `DesktopTitleBar`：拖拽区 + 右侧三个 46×32 的窗口按钮。
+    fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = theme::palette();
+        let minimize: ClickHandler = Arc::new(cx.listener(
+            |_this: &mut Shell, _event: &ClickEvent, window: &mut Window, _cx: &mut App| {
+                window.minimize_window();
+            },
+        ));
+        let zoom: ClickHandler = Arc::new(cx.listener(
+            |_this: &mut Shell, _event: &ClickEvent, window: &mut Window, _cx: &mut App| {
+                window.zoom_window();
+            },
+        ));
+        let close: ClickHandler = Arc::new(cx.listener(
+            |_this: &mut Shell, _event: &ClickEvent, window: &mut Window, _cx: &mut App| {
+                window.remove_window();
+            },
+        ));
+        div()
+            .w_full()
+            .h(px(TITLE_BAR_HEIGHT))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .px(px(SPACE_12))
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+            .child(h_gap(SPACE_8))
+            .child(
+                div().flex_1().min_w_0().child(label(
+                    "Stellaris Game",
+                    palette::TextStyleSpec::new(FONT_BODY, 600.0, 0.0, 0.0),
+                    palette.text_primary.hsla(),
+                )),
+            )
+            .child(window_button("win-minimize", icons::REMOVE, 16.0, palette.accent_muted.hsla(), minimize))
+            .child(window_button("win-zoom", icons::CROP_SQUARE, 14.0, palette.accent_muted.hsla(), zoom))
+            .child(window_button(
+                "win-close",
+                icons::CLOSE,
+                16.0,
+                palette.error.with_alpha(0.2),
+                close,
+            ))
+    }
+
+    /// 页签内容区：先画退场的旧页，再把当前页画在最上层（`ShellTabStack`）。
+    fn tab_body(&self, window_width: f32, cx: &mut Context<Self>) -> gpui::Div {
+        let page_width = window_width - SIDE_NAV_WIDTH;
+        let mut body = div().flex_1().min_h_0().w_full().relative();
+        if let Some(previous) = self.previous {
+            body = body.child(self.tab_pane(previous, false, page_width, cx));
+        }
+        body.child(self.tab_pane(self.selected, true, page_width, cx))
+    }
+
+    /// 单个页签：首次进入应用时不播放入场动画，之后的切换用 200ms 的串行过渡。
+    fn tab_pane(
+        &self,
+        index: usize,
+        active: bool,
+        page_width: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let content: AnyElement = if index == 0 {
+            let on_create: ClickHandler = Arc::new(cx.listener(
+                |_this: &mut Shell, _event: &ClickEvent, _window: &mut Window, _cx: &mut App| {
+                    // 创建房间对话框在后续里程碑接入。
+                },
+            ));
+            let on_join: ClickHandler = Arc::new(cx.listener(
+                |_this: &mut Shell, _event: &ClickEvent, _window: &mut Window, _cx: &mut App| {
+                    // 加入房间对话框在后续里程碑接入。
+                },
+            ));
+            dashboard::dashboard_idle(dashboard::Dashboard {
+                username: self.username.clone(),
+                version: env!("CARGO_PKG_VERSION").to_owned(),
+                on_create,
+                on_join,
+                entrance_epoch: 0,
+            })
+        } else {
+            widgets::placeholder_page(NAV_LABELS[index])
+        };
+        let epoch = self.switch_epoch;
+        if epoch == 0 {
+            return div().size_full().child(content).into_any_element();
+        }
+        let direction = self.direction;
+        div()
+            .size_full()
+            .with_animation(
+                ElementId::from(("tab-pane", (epoch * NAV_LABELS.len() as u64 + index as u64) as usize)),
+                Animation::new(MOTION_BASE),
+                move |pane, progress| {
+                    let (opacity, dx) = motion::tab_pane_transition(progress, active, direction);
+                    // 用左右互抵的边距做水平位移，不改变布局盒。
+                    pane.opacity(opacity).ml(px(dx * page_width)).mr(px(-dx * page_width))
+                },
+            )
+            .child(content)
+            .into_any_element()
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        fonts::resolve(cx);
+        let palette = theme::palette();
+        let width = f32::from(window.viewport_size().width);
+        let shell = cx.weak_entity();
+        let on_select: nav::SelectHandler = Arc::new(move |index, _window, cx| {
+            let _ = shell.update(cx, |this, cx| this.select(index, cx));
+        });
+        let on_avatar: ClickHandler = Arc::new(cx.listener(
+            |_this: &mut Shell, _event: &ClickEvent, _window: &mut Window, _cx: &mut App| {
+                // 编辑资料对话框在后续里程碑接入。
+            },
+        ));
+        div()
+            .size_full()
+            .font_family(fonts::family())
+            .bg(palette.background.hsla())
+            .relative()
+            .child(
+                div().size_full().flex()
+                    // 只占位：真正的侧栏画在上层，让胶囊的投影能越过内容区左边界。
+                    .child(div().w(px(SIDE_NAV_WIDTH)).h_full().flex_shrink_0())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .child(self.title_bar(cx))
+                            .child(self.tab_body(width, cx)),
+                    ),
+            )
+            .child(nav::left_nav(LeftNav { liquid: self.liquid, on_select, on_avatar }))
+    }
+}
+
+/// `WindowButton`：46×32、悬停时整块矩形着色、图标居中。
+fn window_button(
+    id: &'static str,
+    icon_path: &'static str,
+    icon_size: f32,
+    hover: gpui::Hsla,
+    on_click: ClickHandler,
+) -> Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .w(px(WINDOW_BUTTON_WIDTH))
+        .h(px(WINDOW_BUTTON_HEIGHT))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .hover(move |style| style.bg(hover))
+        .cursor_pointer()
+        .on_click(move |event, window, cx| on_click(event, window, cx))
+        .child(icons::icon(icon_path, icon_size, theme::palette().text_primary.hsla()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::motion::{EASE_IN_CUBIC, EASE_OUT_CUBIC, EXIT_FRACTION};
+
+    /// 首屏各区域的几何，全部由 Flutter 源码的常量推导（窗口 940×560）。
+    #[test]
+    fn first_screen_geometry_is_derived_from_flutter_constants() {
+        // 页面内容区：x 从侧栏占位 92 起，标题栏 44 高。
+        assert_eq!(SIDE_NAV_WIDTH, 92.0);
+        assert_eq!(TITLE_BAR_HEIGHT, 44.0);
+        // 联机页内边距 (8, 12, 16, 16) + 右侧 4。
+        let content_left = SIDE_NAV_WIDTH + PAGE_PADDING_H_WITH_SIDE_NAV;
+        let content_right = WINDOW_WIDTH - SPACE_16 - SPACE_4;
+        assert_eq!((content_left, content_right), (100.0, 920.0));
+        let content_top = TITLE_BAR_HEIGHT + SPACE_12;
+        let content_bottom = WINDOW_HEIGHT - SPACE_16;
+        assert_eq!((content_top, content_bottom), (56.0, 544.0));
+        // 底行 = 胶囊 60；风景卡与底行之间 16。
+        let pill_top = content_bottom - dashboard::PILL_HEIGHT;
+        assert_eq!(pill_top, 484.0);
+        assert_eq!(pill_top - SPACE_16, 468.0);
+        // 侧栏胶囊：68 宽，4 项 × 64 + 上下 10。
+        assert_eq!(nav::CAPSULE_WIDTH, 68.0);
+        assert_eq!(nav::CAPSULE_INSET, 12.0);
+        // 窗口按钮组右缘 = 窗口右缘 - 12。
+        assert_eq!(WINDOW_WIDTH - SPACE_12, 928.0);
+        assert_eq!(WINDOW_WIDTH - SPACE_12 - 3.0 * WINDOW_BUTTON_WIDTH, 790.0);
+    }
+
+    #[test]
+    fn title_text_starts_at_chrome_bar_padding() {
+        // Padding 12 + SizedBox 8 = 20，相对标题栏左缘（即侧栏占位之后）。
+        assert_eq!(SPACE_12 + SPACE_8, 20.0);
+        assert_eq!(SIDE_NAV_WIDTH + SPACE_12 + SPACE_8, 112.0);
+    }
+
+    #[test]
+    fn tab_transition_constants_match_flutter() {
+        assert_eq((EXIT_FRACTION), 0.28);
+        assert_eq((motion::TAB_SLIDE), 0.022);
+        assert_eq(EASE_OUT_CUBIC.transform(1.0), 1.0);
+        assert_eq(EASE_IN_CUBIC.transform(0.0), 0.0);
+    }
+}
