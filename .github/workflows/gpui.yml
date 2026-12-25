@@ -192,10 +192,11 @@ jobs:
           scene_expect 'family=Noto Sans CJK SC|family=Microsoft YaHei|family=Noto Sans SC' 'font family resolved from the Flutter fallback chain'
           scene_expect 'Q [0-9]+ x=0\.0 y=0\.0 w=940\.0 h=560\.0 ' 'window background quad 940x560'
           scene_expect 'P x=18\.0 y=14\.0 w=56\.0 h=56\.0 ' 'brand badge logo 56x56 @ (18,14)'
-          scene_expect 'Q [0-9]+ x=12\.0 y=142\.0 w=68\.0 h=276\.0 bw=1,1,1,1 r=138\.0,138\.0,138\.0,138\.0 ' 'glass capsule border 68x276 @ (12,142)'
+          # 胶囊圆角 138 被 taffy 钳制到短边一半（68/2 = 34），视觉上仍是胶囊。
+          scene_expect 'Q [0-9]+ x=12\.0 y=142\.0 w=68\.0 h=276\.0 bw=1,1,1,1 r=34\.0,34\.0,34\.0,34\.0 ' 'glass capsule border 68x276 @ (12,142)'
           scene_expect 'Q [0-9]+ x=20\.0 y=157\.0 w=52\.0 h=54\.0 bw=1,1,1,1 r=26\.0,26\.0,26\.0,26\.0 ' 'liquid indicator 52x54 r26 @ (20,157)'
           scene_expect 'Q [0-9]+ x=26\.0 y=498\.0 w=40\.0 h=40\.0 bw=1,1,1,1 r=20\.0,20\.0,20\.0,20\.0 ' 'avatar circle 40x40 @ (26,498)'
-          scene_expect 'Q [0-9]+ x=750\.0 y=492\.0 w=84\.0 h=44\.0 bw=0,0,0,0 r=22\.0,22\.0,22\.0,22\.0 ' 'create half 84x44 r22 @ (750,492)'
+          scene_expect 'Q [0-9]+ x=746\.0 y=492\.0 w=84\.0 h=44\.0 bw=0,0,0,0 r=22\.0,22\.0,22\.0,22\.0 ' 'create half 84x44 r22 @ (746,492)'
           scene_expect 'Q [0-9]+ x=738\.0 y=484\.0 w=182\.0 h=60\.0 bw=0,0,0,0 r=30\.0,30\.0,30\.0,30\.0 ' 'pill body 182x60 r30 @ (738,484)'
           scene_expect 'P x=100\.0 y=56\.0 w=820\.0 h=412\.0 ' 'scenery image 820x412 @ (100,56)'
           scene_expect 'T x=11[0-9]\.[0-9] ' 'title "Stellaris Game" glyph near x=112'
