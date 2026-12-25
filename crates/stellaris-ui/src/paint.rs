@@ -189,17 +189,48 @@ fn rounded_rect_sdf(x: f32, y: f32, cx: f32, cy: f32, hw: f32, hh: f32, radius: 
     outside + inside
 }
 
+/// 单次盒模糊（水平或垂直），窗口求和 + 归一化（边沿收缩窗口，等价 clamp 语义）。
+fn box_blur_pass(src: &[f32], dst: &mut [f32], width: usize, height: usize, radius: usize, horizontal: bool) {
+    if horizontal {
+        for y in 0..height {
+            let row = y * width;
+            for x in 0..width {
+                let lo = x.saturating_sub(radius);
+                let hi = (x + radius).min(width - 1);
+                let mut sum = 0.0f32;
+                for value in &src[row + lo..row + hi + 1] {
+                    sum += value;
+                }
+                dst[row + x] = sum / (hi - lo + 1) as f32;
+            }
+        }
+    } else {
+        for x in 0..width {
+            for y in 0..height {
+                let lo = y.saturating_sub(radius);
+                let hi = (y + radius).min(height - 1);
+                let mut sum = 0.0f32;
+                for value in src[lo..=hi].iter().map(|row| row[x]) {
+                    sum += value;
+                }
+                dst[y * width + x] = sum / (hi - lo + 1) as f32;
+            }
+        }
+    }
+}
+
 /// 三次盒式模糊近似高斯（与 Skia / CSS blur 的实现同源）。
 /// `alpha` 为形状覆盖度图（0..1），在原地按 σ 模糊。
 fn box_blur_3(alpha: &mut [f32], width: usize, height: usize, sigma: f32) {
     if sigma <= 0.0 {
         return;
     }
-    // 三次盒模糊的理想盒宽（Don Lancaster 的高斯近似）。
+    // 三次盒模糊的理想盒宽（高斯近似的标准公式）。
     let wide = (12.0 * sigma * sigma / 3.0 + 1.0).sqrt();
-    let mut radii = [(wide / 2.0).floor() as usize, (wide / 2.0).floor() as usize, wide.floor() as usize];
-    if radii[2] == radii[1] && radii[1] == radii[0] {
-        radii[0] = radii[0].saturating_sub(1);
+    let base = (wide / 2.0).floor() as usize;
+    let mut radii = [base, base, wide.floor() as usize];
+    if radii[0] == radii[2] && radii[0] > 0 {
+        radii[0] -= 1;
     }
     if radii.iter().all(|r| *r == 0) {
         return;
@@ -210,39 +241,14 @@ fn box_blur_3(alpha: &mut [f32], width: usize, height: usize, sigma: f32) {
             continue;
         }
         box_blur_pass(alpha, &mut temp, width, height, radius, true);
-        box_blur_pass(&mut temp, alpha, width, height, radius, false);
+        box_blur_pass(&temp, alpha, width, height, radius, false);
     }
-}
-
-/// 单次盒模糊（水平或垂直），滑动窗口 O(n)。
-fn box_blur_pass(src: &[f32], dst: &mut [f32], width: usize, height: usize, radius: usize, horizontal: bool) {
-    let (outer, inner) = if horizontal { (height, width) } else { (width, height) };
-    let window = 2 * radius + 1;
-    for o in 0..outer {
-        let row = o * inner;
-        let mut sum = 0.0f32;
-        // 初始窗口 [-radius, radius]，越界按 0（clamp 语义在形状边缘足够近似）。
-        for i in 0..=radius.min(inner - 1) {
-            sum += src[row + i];
-        }
-        for i in 0..inner {
-            dst[row + i] = sum / window as f32;
-            let add = i + radius + 1;
-            let remove = i.saturating_sub(radius);
-            if add < inner {
-                sum += src[row + add];
-            }
-            if remove < inner && i >= radius {
-                sum -= src[row + remove];
-            }
-        }
-    }
-    // 若 horizontal=false，上面按行索引已等价于按列（列内 i 即 y）。
-    let _ = horizontal;
 }
 
 /// 高斯投影位图：画布比元素每边大 `margin`；逐层做「圆角矩形覆盖度 → 三次盒模糊
-/// ≈ 高斯」后按预乘 alpha 叠加。与 Skia 的 `MaskFilter.blur` 同源同参，逐像素一致。
+/// ≈ 高斯」后按 src-over 叠加。与 Skia 的 `MaskFilter.blur` 同源同参，逐像素一致。
+///
+/// 投影画在元素之后（下层），内容不透明处自然盖住投影中心，无需挖洞。
 pub fn shadow_image(
     w: f32,
     h: f32,
@@ -268,7 +274,7 @@ pub fn shadow_image(
         }
         box_blur_3(&mut shape, full_w, full_h, sigma);
         for (acc, value) in accumulated.iter_mut().zip(shape.iter()) {
-            // 预乘叠加：多层投影按 src-over 合成。
+            // src-over 合成：多层投影互相叠加。
             *acc = *value + *acc * (1.0 - *value);
         }
     }
@@ -348,8 +354,15 @@ mod tests {
         // 形状中心：最浓。
         let center = alpha(margin as usize + 20, margin as usize + 20);
         // 形状外 3σ：接近 0。
-        let outside = alpha((margin as usize + 20 + (3.0 * blur_to_sigma(8.0)) as usize).min(full - 1), margin as usize + 20);
+        let outside = alpha(
+            ((margin as usize + 20 + (3.0 * blur_to_sigma(8.0)) as usize).min(full - 1)),
+            margin as usize + 20,
+        );
         assert!(center > 240, "center alpha = {center}");
         assert!(outside < 8, "outside alpha = {outside}");
+        // 各向同性：水平与垂直方向的衰减一致（检验垂直 pass 的步长）。
+        let side_x = alpha(margin as usize + 40 + 10, margin as usize + 20);
+        let side_y = alpha(margin as usize + 20, margin as usize + 40 + 10);
+        assert!((side_x as i32 - side_y as i32).abs() <= 2, "{side_x} vs {side_y}");
     }
 }
