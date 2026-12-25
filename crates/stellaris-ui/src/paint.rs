@@ -178,6 +178,9 @@ pub fn shadow_margin(shadows: &[Shadow]) -> f32 {
 }
 
 /// 圆角矩形的有符号距离（负在内）。`cx/cy` 为矩形中心，`hw/hh` 为半宽半高。
+///
+/// 标准圆角盒 SDF：`q = |p−c| − (半宽 − r)`，`d = len(max(q,0)) + min(max(qx,qy),0) − r`。
+/// 末尾的 `− radius` 不能少：少了它形状每边会向内缩 `radius`（40×40 变 24×24）。
 fn rounded_rect_sdf(x: f32, y: f32, cx: f32, cy: f32, hw: f32, hh: f32, radius: f32) -> f32 {
     let radius = radius.min(hw).min(hh);
     let dx = (x - cx).abs() - (hw - radius);
@@ -186,7 +189,7 @@ fn rounded_rect_sdf(x: f32, y: f32, cx: f32, cy: f32, hw: f32, hh: f32, radius: 
     let outside_y = dy.max(0.0);
     let outside = (outside_x * outside_x + outside_y * outside_y).sqrt();
     let inside = dx.max(dy).min(0.0);
-    outside + inside
+    outside + inside - radius
 }
 
 /// 单次盒模糊（水平或垂直），窗口求和 + 归一化（边沿收缩窗口，等价 clamp 语义）。
@@ -226,13 +229,12 @@ fn box_blur_3(alpha: &mut [f32], width: usize, height: usize, sigma: f32) {
     if sigma <= 0.0 {
         return;
     }
-    // 三次盒模糊的理想盒宽（高斯近似的标准公式）。
+    // 三次盒模糊的理想盒宽（高斯近似的标准公式）。半径 = (宽−1)/2；取
+    // [base, base, base−1] 使三盒的等效 σ 与目标偏差 < 1.5%（全用 base 会
+    // 超模糊 +7%，把 `wide` 直接当半径更是翻倍）。
     let wide = (12.0 * sigma * sigma / 3.0 + 1.0).sqrt();
     let base = (wide / 2.0).floor() as usize;
-    let mut radii = [base, base, wide.floor() as usize];
-    if radii[0] == radii[2] && radii[0] > 0 {
-        radii[0] -= 1;
-    }
+    let radii = [base, base, base.saturating_sub(1)];
     if radii.iter().all(|r| *r == 0) {
         return;
     }
@@ -345,18 +347,18 @@ mod tests {
 
     #[test]
     fn shadow_image_peaks_inside_and_fades_outside() {
-        // 无偏移的投影：形状内部 alpha 最高，向外 3σ 处衰减到接近 0。
+        // 无偏移的投影：形状内部 alpha 最高，边缘外 3σ 处衰减到接近 0。
         let shadows = [Shadow::new(0.0, 0.0, 8.0, Argb(0xFF00_0000))];
         let margin = shadow_margin(&shadows);
         let image = shadow_image(40.0, 40.0, 8.0, &shadows, margin);
         let bytes = image.as_bytes(0).expect("frame");
         let full = 40 + 2 * margin as usize;
         let alpha = |x: usize, y: usize| bytes[(y * full + x) * 4 + 3];
-        // 形状中心：最浓。
+        // 形状中心：最浓（blur 8 → σ≈5.1，40 宽的形状中心覆盖度 ≈ 1）。
         let center = alpha(margin as usize + 20, margin as usize + 20);
-        // 形状外 3σ：接近 0。
+        // 形状边缘（半宽 20）外 3σ：接近 0。
         let outside = alpha(
-            ((margin as usize + 20 + (3.0 * blur_to_sigma(8.0)) as usize).min(full - 1)),
+            ((margin as usize + 40 + (3.0 * blur_to_sigma(8.0)) as usize).min(full - 1)),
             margin as usize + 20,
         );
         assert!(center > 240, "center alpha = {center}");
