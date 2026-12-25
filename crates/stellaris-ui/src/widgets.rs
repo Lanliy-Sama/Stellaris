@@ -110,6 +110,8 @@ pub fn glass_capsule(width: f32, height: f32, content: impl IntoElement) -> Div 
     let palette = theme::palette();
     let is_dark = theme::is_dark();
     let radius = height / 2.0;
+    // paint_image 的圆角裁剪不允许超过尺寸一半（超界会退化裁剪路径）。
+    let image_radius = radius.min(width / 2.0).min(height / 2.0);
     let rim = Argb::rgb(255, 255, 255).with_alpha(if is_dark { 0.10 } else { 0.85 });
     let (w, h) = (width as u32, height as u32);
     let glass = canvas(
@@ -124,7 +126,7 @@ pub fn glass_capsule(width: f32, height: f32, content: impl IntoElement) -> Div 
                 origin: gpui::point(px(0.0), px(0.0)),
                 size: Size { width: px(size.width.0 as f32), height: px(size.height.0 as f32) },
             };
-            let _ = window.paint_image(bounds, image_bounds, px(radius).into(), image, 0, false);
+            let _ = window.paint_image(bounds, image_bounds, px(image_radius).into(), image, 0, false);
         },
     )
     .absolute()
