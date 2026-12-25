@@ -8,8 +8,8 @@ use crate::palette::{self, Argb, TextStyleSpec};
 use crate::theme;
 use crate::tokens::*;
 use gpui::{
-    AnyElement, AvailableSpace, Bounds, Div, FontWeight, Hsla, IntoElement, ParentElement, Pixels,
-    SharedString, Size, Styled, canvas, div, px,
+    AnyElement, Bounds, Div, FontWeight, Hsla, IntoElement, ParentElement, Pixels, SharedString,
+    Size, Styled, canvas, div, point, px, size,
 };
 
 // ------------------------------------------------------------------ 文本
@@ -56,25 +56,36 @@ pub fn spacer() -> Div {
 
 /// 给元素加 Flutter `BoxShadow`：投影画在外扩的画布里，内容叠在投影之上。
 ///
+/// 投影位图由 `paint::shadow_image` 在 CPU 上卷积（三次盒模糊 ≈ 高斯，与 Skia
+/// 同源同参），按 `paint_image` 绘制 —— `svg()` 的 mask/filter 在 resvg 管线中
+/// 渲染不出来（精灵缺席），所以不用 SVG 路线。
+///
 /// 调用方保证元素自身不裁剪（`overflow_hidden` 会把投影切掉，与 Flutter 一致）。
 pub fn shadowed(radius: f32, shadows: &[Shadow], content: impl IntoElement) -> Div {
     let margin = paint::shadow_margin(shadows);
     let layers: Vec<Shadow> = shadows.to_vec();
     let canvas_el = canvas(
-        move |bounds: Bounds<Pixels>, window: &mut gpui::Window, cx: &mut gpui::App| {
-            let width = f32::from(bounds.size.width) - 2.0 * margin;
-            let height = f32::from(bounds.size.height) - 2.0 * margin;
-            let mut svg = paint::shadow_svg(width, height, radius, &layers, margin).into_any_element();
-            svg.layout_as_root(
-                Size { width: AvailableSpace::Definite(bounds.size.width), height: AvailableSpace::Definite(bounds.size.height) },
-                window,
-                cx,
-            );
-            svg.prepaint_at(bounds.origin, window, cx);
-            svg
+        move |bounds: Bounds<Pixels>, _window: &mut gpui::Window, _cx: &mut gpui::App| {
+            let width = (f32::from(bounds.size.width) - 2.0 * margin).max(1.0);
+            let height = (f32::from(bounds.size.height) - 2.0 * margin).max(1.0);
+            paint::cached_image(
+                format!("shadow:{width:.0}x{height:.0}:r{radius}:{layers:?}"),
+                || paint::shadow_image(width, height, radius, &layers, margin),
+            )
         },
-        move |_bounds: Bounds<Pixels>, mut svg: AnyElement, window: &mut gpui::Window, cx: &mut gpui::App| {
-            svg.paint(window, cx);
+        move |bounds: Bounds<Pixels>, image, window: &mut gpui::Window, _cx: &mut gpui::App| {
+            let size = image.size(0);
+            let _ = window.paint_image(
+                bounds,
+                Bounds {
+                    origin: point(px(0.0), px(0.0)),
+                    size: size(px(size.width.0 as f32), px(size.height.0 as f32)),
+                },
+                px(0.0).into(),
+                image,
+                0,
+                false,
+            );
         },
     )
     .absolute()
@@ -123,7 +134,7 @@ pub fn glass_capsule(width: f32, height: f32, content: impl IntoElement) -> Div 
         move |bounds: Bounds<Pixels>, image, window: &mut gpui::Window, _cx: &mut gpui::App| {
             let size = image.size(0);
             let image_bounds = Bounds {
-                origin: gpui::point(px(0.0), px(0.0)),
+                origin: point(px(0.0), px(0.0)),
                 size: Size { width: px(size.width.0 as f32), height: px(size.height.0 as f32) },
             };
             let _ = window.paint_image(bounds, image_bounds, px(image_radius).into(), image, 0, false);
