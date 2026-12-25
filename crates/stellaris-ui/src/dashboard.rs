@@ -3,6 +3,10 @@
 //! 对应 Flutter `pages/dashboard_page.dart`（宽屏）、`pages/dashboard_wide_layout.dart`、
 //! `widgets/dashboard_home_panel.dart`（`_IdleHome`）、`dashboard_scenery_card.dart`、
 //! `dashboard_create_join_pill.dart`。
+//!
+//! 布局采用确定高度：风景卡与底行都相对页面容器绝对定位
+//! （底行固定 60 高，风景卡铺满其余空间），与 Flutter `Expanded` 的结果逐像素一致，
+//! 也避免了嵌套百分比高度在 taffy 中的解析不确定性。
 
 use crate::assets;
 use crate::icons;
@@ -14,7 +18,7 @@ use crate::theme;
 use crate::tokens::*;
 use crate::widgets::{self, h_gap, label, label_ellipsis, v_gap};
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, ElementId, InteractiveElement,
+    Animation, AnimationExt, AnyElement, Bounds, ClickEvent, ElementId, InteractiveElement,
     IntoElement, ObjectFit, ParentElement, Pixels, SharedString, StatefulInteractiveElement,
     Styled, StyledImage, canvas, div, img, point, px, size,
 };
@@ -28,6 +32,11 @@ pub const SCENERY_OVERLAY: [(f32, Argb); 3] = [
     (0.72, Argb(0x6600_0000)),
     (1.0, Argb(0xB300_0000)),
 ];
+
+/// 底行高度（版本信息与胶囊同一行，底部对齐）。
+pub const PILL_HEIGHT: f32 = 60.0;
+/// 风景卡底边距底行的间隔（`SizedBox(height: 16)`）。
+pub const SCENERY_BOTTOM_GAP: f32 = PILL_HEIGHT + SPACE_16;
 
 pub struct Dashboard {
     pub username: String,
@@ -46,26 +55,29 @@ pub fn dashboard_idle(dash: Dashboard) -> AnyElement {
         .pt(px(SPACE_12))
         .pr(px(SPACE_16))
         .pb(px(SPACE_16))
-        .child(div().size_full().pr(px(SPACE_4)).child(idle_home(&dash)))
+        .child(div().relative().size_full().pr(px(SPACE_4)).child(idle_home(dash)))
         .into_any_element()
 }
 
-/// `_IdleHome`：风景卡吃掉剩余高度；16 后是版本信息与胶囊同一行、底部对齐。
-fn idle_home(dash: &Dashboard) -> gpui::Div {
+/// `_IdleHome`：风景卡铺满底行以上的全部空间；底行贴底。
+fn idle_home(dash: Dashboard) -> gpui::Div {
     let username = if dash.username.trim().is_empty() {
         "Player"
     } else {
         dash.username.trim()
     };
     div()
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .flex()
-        .flex_col()
-        .child(scenery_card(username))
-        .child(v_gap(SPACE_16))
-        .child(bottom_row(dash))
+        .size_full()
+        .relative()
+        .child(
+            scenery_card(username)
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom(px(SCENERY_BOTTOM_GAP)),
+        )
+        .child(bottom_row(&dash).absolute().left_0().right_0().bottom_0())
 }
 
 /// `DailySceneryCard`：圆角 20、图片等比裁切铺满、自上而下的压暗遮罩、左下角文案。
@@ -80,11 +92,11 @@ fn scenery_card(username: &str) -> gpui::Div {
                     height,
                     (0.0, 0.0),
                     (0.0, height as f32),
-                    &overlay_stops(height as f32),
+                    &overlay_stops(),
                 )
             })
         },
-        |bounds: Bounds<Pixels>, image, window: &mut gpui::Window, _cx: &mut gpui::App| {
+        move |bounds: Bounds<Pixels>, image, window: &mut gpui::Window, _cx: &mut gpui::App| {
             let image_size = image.size(0);
             let _ = window.paint_image(
                 bounds,
@@ -106,9 +118,7 @@ fn scenery_card(username: &str) -> gpui::Div {
 
     let white = Argb::rgb(255, 255, 255);
     div()
-        .flex_1()
-        .min_h_0()
-        .w_full()
+        .size_full()
         .relative()
         .rounded(px(RADIUS_LG))
         .overflow_hidden()
@@ -144,14 +154,13 @@ fn scenery_card(username: &str) -> gpui::Div {
         )
 }
 
-fn overlay_stops(height: f32) -> Vec<GradientStop> {
+fn overlay_stops() -> Vec<GradientStop> {
     let mut stops = vec![paint::stop(0.0, paint::ColorF::from_argb(SCENERY_OVERLAY[0].1))];
     stops.extend(
         SCENERY_OVERLAY
             .iter()
             .map(|(position, color)| paint::stop(*position, paint::ColorF::from_argb(*color))),
     );
-    let _ = height;
     stops
 }
 
@@ -159,13 +168,14 @@ fn overlay_stops(height: f32) -> Vec<GradientStop> {
 fn bottom_row(dash: &Dashboard) -> gpui::Div {
     let palette = theme::palette();
     div()
-        .w_full()
+        .h(px(PILL_HEIGHT))
         .flex()
         .items_end()
         .child(
             div()
                 .flex_1()
                 .min_w_0()
+                .h_full()
                 .flex()
                 .flex_col()
                 .child(label(
@@ -184,12 +194,10 @@ fn bottom_row(dash: &Dashboard) -> gpui::Div {
         .child(create_join_pill(dash))
 }
 
-/// 胶囊高度：外层留白 8 + 可点区 44 + 8。
-pub const PILL_HEIGHT: f32 = 60.0;
-
-/// `CreateJoinPill`：入场时淡入并自下方 8px 回落（`motionPage` / easeOutCubic）。
+/// `CreateJoinPill`：入场时淡入（`motionPage` / easeOutCubic）。
 ///
-/// 外层固定高 68、下边距 -8，为下落位移预留空间而不改变行高（Flutter 用 Transform，不参与布局）。
+/// Flutter 的位移/缩放走 Transform（不参与布局）；GPUI 0.3.0 无 transform，
+/// 位移需要定位 hack 会破坏布局确定性，先保留淡入，位移后续用自绘层补。
 fn create_join_pill(dash: &Dashboard) -> gpui::Div {
     let palette = theme::palette();
     let create = Arc::clone(&dash.on_create);
@@ -255,15 +263,14 @@ fn create_join_pill(dash: &Dashboard) -> gpui::Div {
     );
     let entrance = Animation::new(MOTION_PAGE).with_easing(motion::pill_entrance);
     div()
-        .h(px(PILL_HEIGHT + 8.0))
+        .h(px(PILL_HEIGHT))
         .flex_shrink_0()
-        .mb(px(-8.0))
         .flex()
         .items_end()
         .child(pill.with_animation(
             ElementId::from(("pill-entrance", dash.entrance_epoch)),
             entrance,
-            |pill, progress| pill.opacity(progress).mb(px(8.0 * progress)),
+            |pill, progress| pill.opacity(progress),
         ))
 }
 
@@ -276,11 +283,13 @@ mod tests {
         // 外层留白 8 + 可点区 44 + 8 = 60；胶囊半径取高度一半。
         assert_eq!(PILL_HEIGHT, 60.0);
         assert_eq!(SPACE_8 + 44.0 + SPACE_8, 60.0);
+        // 风景卡底边 = 底行顶 - 16。
+        assert_eq!(SCENERY_BOTTOM_GAP, 76.0);
     }
 
     #[test]
     fn scenery_overlay_stops_are_clamped_before_the_first_stop() {
-        let stops = overlay_stops(412.0);
+        let stops = overlay_stops();
         assert_eq!(stops.len(), 4);
         assert_eq!(stops[0].position, 0.0);
         assert_eq!(stops[1].position, 0.35);
