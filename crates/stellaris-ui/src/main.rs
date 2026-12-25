@@ -83,10 +83,20 @@ fn main() {
                         }
                     };
                     eprintln!("[stellaris] window ready, drawing scene");
-                    // 让胶囊入场动画（260ms）走完再截图：断言针对静止终态。
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(400))
-                        .await;
+                    // 入场动画（胶囊 260ms）与图片精灵需要多帧渲染推进到终态；
+                    // 断言针对静止终态，先连续渲染约 0.7s 再读回。
+                    for frame in 0..12 {
+                        let drawn = cx.update_window(handle.into(), |_root, window, app| {
+                            let _ = window.draw(app);
+                        });
+                        if drawn.is_err() {
+                            eprintln!("[stellaris] draw failed at frame {frame}");
+                            return;
+                        }
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(60))
+                            .await;
+                    }
                     let capture_result = cx.update_window(handle.into(), |_root, window, app| {
                         let _ = window.draw(app);
                         let scene = window.rendered_scene();
