@@ -6,7 +6,7 @@
 //! （支持圆角裁剪），与 Flutter 逐像素一致。
 
 use crate::palette::Argb;
-use gpui::{RenderImage, Svg, px, svg};
+use gpui::{RenderImage, Svg, Styled, px, svg};
 use image::{Frame, RgbaImage};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};

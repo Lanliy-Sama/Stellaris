@@ -13,7 +13,7 @@ use gpui::{Hsla, Styled, Svg, px, svg};
 pub fn icon(path: &str, size: f32, color: Hsla) -> Svg {
     let doc = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{}\">\
-<path fill=\"#000\" fill-rule=\"nonzero\" d=\"{d}\"/></svg>",
+<path fill=\"#000\" fill-rule=\"nonzero\" d=\"{path}\"/></svg>",
         data::VIEWBOX
     );
     svg()
