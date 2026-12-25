@@ -74,12 +74,12 @@ pub fn shadowed(radius: f32, shadows: &[Shadow], content: impl IntoElement) -> D
             )
         },
         move |bounds: Bounds<Pixels>, image, window: &mut gpui::Window, _cx: &mut gpui::App| {
-            let size = image.size(0);
+            let image_size = image.size(0);
             let _ = window.paint_image(
                 bounds,
                 Bounds {
                     origin: point(px(0.0), px(0.0)),
-                    size: size(px(size.width.0 as f32), px(size.height.0 as f32)),
+                    size: size(px(image_size.width.0 as f32), px(image_size.height.0 as f32)),
                 },
                 px(0.0).into(),
                 image,

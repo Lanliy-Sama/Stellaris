@@ -10,7 +10,7 @@
 //! 的 blur 实现同源）在 CPU 上卷积成位图。
 
 use crate::palette::Argb;
-use gpui::{RenderImage, px};
+use gpui::RenderImage;
 use image::{Frame, RgbaImage};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -190,6 +190,7 @@ fn rounded_rect_sdf(x: f32, y: f32, cx: f32, cy: f32, hw: f32, hh: f32, radius: 
 }
 
 /// 单次盒模糊（水平或垂直），窗口求和 + 归一化（边沿收缩窗口，等价 clamp 语义）。
+/// `src` / `dst` 都是行主序的扁平缓冲（`width` × `height`）。
 fn box_blur_pass(src: &[f32], dst: &mut [f32], width: usize, height: usize, radius: usize, horizontal: bool) {
     if horizontal {
         for y in 0..height {
@@ -210,8 +211,8 @@ fn box_blur_pass(src: &[f32], dst: &mut [f32], width: usize, height: usize, radi
                 let lo = y.saturating_sub(radius);
                 let hi = (y + radius).min(height - 1);
                 let mut sum = 0.0f32;
-                for value in src[lo..=hi].iter().map(|row| row[x]) {
-                    sum += value;
+                for row in lo..=hi {
+                    sum += src[row * width + x];
                 }
                 dst[y * width + x] = sum / (hi - lo + 1) as f32;
             }
@@ -280,7 +281,7 @@ pub fn shadow_image(
     }
     let base = ColorF::from_argb(shadows.first().map(|s| s.color).unwrap_or(Argb(0xFF00_0000)));
     render_image(full_w as u32, full_h as u32, |x, y| {
-        let a = accumulated[y * full_w + x].clamp(0.0, 1.0);
+        let a = accumulated[y as usize * full_w + x as usize].clamp(0.0, 1.0);
         ColorF { r: base.r, g: base.g, b: base.b, a }.to_bgra()
     })
 }

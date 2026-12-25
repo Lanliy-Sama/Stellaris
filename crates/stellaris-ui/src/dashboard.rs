@@ -15,14 +15,14 @@ use crate::motion;
 use crate::paint::{self, GradientStop, Shadow};
 use crate::palette::{self, text, Argb};
 use crate::platform;
-use crate::shell::{TAB_BODY_HEIGHT, TITLE_BAR_HEIGHT};
+use crate::shell::TAB_BODY_HEIGHT;
 use crate::theme;
 use crate::tokens::*;
 use crate::widgets::{self, h_gap, label, label_ellipsis, v_gap};
 use gpui::{
     Animation, AnimationExt, AnyElement, Bounds, ClickEvent, ElementId, InteractiveElement,
     IntoElement, ObjectFit, ParentElement, Pixels, SharedString, StatefulInteractiveElement,
-    Styled, canvas, div, img, point, px, size,
+    Styled, StyledImage, canvas, div, img, point, px, size,
 };
 use std::sync::Arc;
 
@@ -296,7 +296,7 @@ mod tests {
         // 内容区 820×488 = 页签区 848×516 - 内边距 (8, 12, 20, 16)。
         assert_eq!(SCENERY_WIDTH, 820.0);
         assert_eq!(CONTENT_BLOCK_HEIGHT, 488.0);
-        assert_eq!(TITLE_BAR_HEIGHT + TAB_BODY_HEIGHT, 560.0);
+        assert_eq!(crate::shell::TITLE_BAR_HEIGHT + TAB_BODY_HEIGHT, 560.0);
         // 风景卡 = 488 - 60 - 16 = 412。
         assert_eq!(SCENERY_HEIGHT, 412.0);
         assert_eq!(SCENERY_TEXT_WIDTH, 780.0);
