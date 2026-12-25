@@ -173,14 +173,21 @@ pub fn glass_stops() -> [GradientStop; 3] {
 // ------------------------------------------------------------------ 带边框的层
 
 /// 设置边框宽度的辅助（GPUI 只内置 1 / 2px 档位）。
+///
+/// `StyleRefinement.border_widths` 是逐边的 `EdgesRefinement`，每边 `Option<AbsoluteLength>`
+/// （与 `border_1()` 等宏的生成代码一致），因此这里逐边赋值。
 pub trait BorderWidth: Styled {
     fn border_width(self, width: f32) -> Self;
 }
 
 impl<E: Styled> BorderWidth for E {
     fn border_width(mut self, width: f32) -> Self {
-        // StyleRefinement.border_widths 是 EdgesRefinement<AbsoluteLength>（非 Option）。
-        self.style().border_widths = px(width).into();
+        let edge: gpui::AbsoluteLength = px(width).into();
+        let edges = &mut self.style().border_widths;
+        edges.top = Some(edge);
+        edges.right = Some(edge);
+        edges.bottom = Some(edge);
+        edges.left = Some(edge);
         self
     }
 }
