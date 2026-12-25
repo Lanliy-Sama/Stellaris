@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/stellaris-core",
+    "crates/stellaris-ui",
+]
+
+[workspace.package]
+# 与上游 pubspec.yaml 的 version 一致。
+version = "1.8.3"
+edition = "2021"
+
+[profile.release]
+# Cranelift 后端：LTO 是 LLVM bitcode 专属，必须关闭。
+codegen-units = 1
+lto = false
+opt-level = "s"
+panic = "abort"
+strip = true
+
+# Cranelift 兼容补丁：serde_json 的浮点格式化后端 zmij 内部使用 SSE2 intrinsic，
+# rustc_codegen_cranelift 会把其中多个编译成运行时陷阱（解析 JSON 数字即 panic=abort
+# 静默退出）。重定向到 Easytier 分支里打补丁的标量版 zmij fork。
+[patch.crates-io]
+zmij = { git = "https://github.com/Lanliy-Sama/Stellaris", branch = "Easytier" }

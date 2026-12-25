@@ -1,0 +1,23 @@
+[package]
+name = "stellaris-ui"
+version.workspace = true
+edition.workspace = true
+description = "Stellaris Game desktop UI (pure Rust, GPUI)"
+
+[[bin]]
+name = "stellaris"
+path = "src/main.rs"
+
+[dependencies]
+# bench-support gates Window::rendered_scene(); test-support gates the headless renderer.
+gpui = { version = "0.3.0", features = ["bench-support", "test-support"] }
+gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
+gpui_renderer_wgpu = { version = "0.3.0", features = ["bench-support", "test-support"] }
+anyhow = "1"
+# 与 gpui 0.3.0 同一条 image 0.25.x：解码内嵌的 PNG / JPEG 并构造 RenderImage。
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+stellaris-core = { path = "../stellaris-core" }
+
+# 首页版本行读取注册表里的 Windows 产品名 / 版本号（对应 device_info_plus）。
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.52.0", features = ["Win32_Foundation", "Win32_System_Registry"] }
