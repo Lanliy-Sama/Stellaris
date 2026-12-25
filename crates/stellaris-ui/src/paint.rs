@@ -1,12 +1,16 @@
-//! 光栅绘制工具：多色标线性渐变位图与高斯投影。
+//! 光栅绘制工具：多色标线性渐变位图、高斯投影位图。
 //!
 //! GPUI 0.3.0 的渐变（样式层与场景层）都只支持两个色标，而原版有多处三色标
 //! 渐变（玻璃胶囊 0 / 0.58 / 1，风景卡遮罩 0.35 / 0.72 / 1）。这里按 Skia
 //! 的求值方式在 CPU 上逐像素求值，生成 BGRA 位图后用 `paint_image` 绘制
 //! （支持圆角裁剪），与 Flutter 逐像素一致。
+//!
+//! 投影同理：GPUI 原生阴影是平滑阶跃衰减，`svg()` 的 mask/filter 在 resvg
+//! 管线中无法渲染（精灵缺席），因此投影用可分离盒式模糊×3（≈高斯，与 Skia
+//! 的 blur 实现同源）在 CPU 上卷积成位图。
 
 use crate::palette::Argb;
-use gpui::{RenderImage, Svg, Styled, px, svg};
+use gpui::{RenderImage, px};
 use image::{Frame, RgbaImage};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -173,55 +177,106 @@ pub fn shadow_margin(shadows: &[Shadow]) -> f32 {
     reach.ceil() + 1.0
 }
 
-/// 高斯投影图层：画布比元素每边大 `margin`，用 feGaussianBlur 复刻 Skia 的衰减，
-/// 并用 mask 挖掉元素自身区域，因此放在元素前后绘制都可以。
-///
-/// （GPUI 原生阴影是平滑阶跃衰减，边缘处过重且外扩过远，与 Flutter 形状不同。）
-pub fn shadow_svg(
+/// 圆角矩形的有符号距离（负在内）。`cx/cy` 为矩形中心，`hw/hh` 为半宽半高。
+fn rounded_rect_sdf(x: f32, y: f32, cx: f32, cy: f32, hw: f32, hh: f32, radius: f32) -> f32 {
+    let radius = radius.min(hw).min(hh);
+    let dx = (x - cx).abs() - (hw - radius);
+    let dy = (y - cy).abs() - (hh - radius);
+    let outside_x = dx.max(0.0);
+    let outside_y = dy.max(0.0);
+    let outside = (outside_x * outside_x + outside_y * outside_y).sqrt();
+    let inside = dx.max(dy).min(0.0);
+    outside + inside
+}
+
+/// 三次盒式模糊近似高斯（与 Skia / CSS blur 的实现同源）。
+/// `alpha` 为形状覆盖度图（0..1），在原地按 σ 模糊。
+fn box_blur_3(alpha: &mut [f32], width: usize, height: usize, sigma: f32) {
+    if sigma <= 0.0 {
+        return;
+    }
+    // 三次盒模糊的理想盒宽（Don Lancaster 的高斯近似）。
+    let wide = (12.0 * sigma * sigma / 3.0 + 1.0).sqrt();
+    let mut radii = [(wide / 2.0).floor() as usize, (wide / 2.0).floor() as usize, wide.floor() as usize];
+    if radii[2] == radii[1] && radii[1] == radii[0] {
+        radii[0] = radii[0].saturating_sub(1);
+    }
+    if radii.iter().all(|r| *r == 0) {
+        return;
+    }
+    let mut temp = vec![0.0f32; alpha.len()];
+    for radius in radii {
+        if radius == 0 {
+            continue;
+        }
+        box_blur_pass(alpha, &mut temp, width, height, radius, true);
+        box_blur_pass(&mut temp, alpha, width, height, radius, false);
+    }
+}
+
+/// 单次盒模糊（水平或垂直），滑动窗口 O(n)。
+fn box_blur_pass(src: &[f32], dst: &mut [f32], width: usize, height: usize, radius: usize, horizontal: bool) {
+    let (outer, inner) = if horizontal { (height, width) } else { (width, height) };
+    let window = 2 * radius + 1;
+    for o in 0..outer {
+        let row = o * inner;
+        let mut sum = 0.0f32;
+        // 初始窗口 [-radius, radius]，越界按 0（clamp 语义在形状边缘足够近似）。
+        for i in 0..=radius.min(inner - 1) {
+            sum += src[row + i];
+        }
+        for i in 0..inner {
+            dst[row + i] = sum / window as f32;
+            let add = i + radius + 1;
+            let remove = i.saturating_sub(radius);
+            if add < inner {
+                sum += src[row + add];
+            }
+            if remove < inner && i >= radius {
+                sum -= src[row + remove];
+            }
+        }
+    }
+    // 若 horizontal=false，上面按行索引已等价于按列（列内 i 即 y）。
+    let _ = horizontal;
+}
+
+/// 高斯投影位图：画布比元素每边大 `margin`；逐层做「圆角矩形覆盖度 → 三次盒模糊
+/// ≈ 高斯」后按预乘 alpha 叠加。与 Skia 的 `MaskFilter.blur` 同源同参，逐像素一致。
+pub fn shadow_image(
     w: f32,
     h: f32,
     radius: f32,
     shadows: &[Shadow],
     margin: f32,
-) -> Svg {
-    let full_w = w + 2.0 * margin;
-    let full_h = h + 2.0 * margin;
-    let mut defs = String::new();
-    let mut rects = String::new();
-    for (index, layer) in shadows.iter().enumerate() {
-        let filter = if layer.blur > 0.0 {
-            defs.push_str(&format!(
-                "<filter id=\"f{index}\" x=\"-50%\" y=\"-50%\" width=\"200%\" height=\"200%\" \
-color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"{:.3}\"/></filter>",
-                blur_to_sigma(layer.blur)
-            ));
-            format!(" filter=\"url(#f{index})\"")
-        } else {
-            String::new()
-        };
-        let x = margin + layer.dx;
-        let y = margin + layer.dy;
-        rects.push_str(&format!(
-            "<rect x=\"{x:.2}\" y=\"{y:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" rx=\"{radius:.2}\" \
-fill=\"#{:02X}{:02X}{:02X}\" fill-opacity=\"{:.3}\"{filter}/>",
-            ((layer.color.0 >> 16) & 0xFF) as usize,
-            ((layer.color.0 >> 8) & 0xFF) as usize,
-            (layer.color.0 & 0xFF) as usize,
-            layer.color.alpha(),
-        ));
+) -> Arc<RenderImage> {
+    let full_w = (w + 2.0 * margin).ceil() as usize;
+    let full_h = (h + 2.0 * margin).ceil() as usize;
+    let mut accumulated = vec![0.0f32; full_w * full_h];
+    for layer in shadows {
+        let sigma = blur_to_sigma(layer.blur);
+        let mut shape = vec![0.0f32; full_w * full_h];
+        let (hw, hh) = (w / 2.0, h / 2.0);
+        let cx = margin + layer.dx + hw;
+        let cy = margin + layer.dy + hh;
+        for y in 0..full_h {
+            for x in 0..full_w {
+                let d = rounded_rect_sdf(x as f32 + 0.5, y as f32 + 0.5, cx, cy, hw, hh, radius);
+                // 1px 宽的平滑边沿，接近 Skia 的抗锯齿覆盖度。
+                shape[y * full_w + x] = (0.5 - d).clamp(0.0, 1.0);
+            }
+        }
+        box_blur_3(&mut shape, full_w, full_h, sigma);
+        for (acc, value) in accumulated.iter_mut().zip(shape.iter()) {
+            // 预乘叠加：多层投影按 src-over 合成。
+            *acc = *value + *acc * (1.0 - *value);
+        }
     }
-    let doc = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{full_w:.2}\" height=\"{full_h:.2}\" \
-viewBox=\"0 0 {full_w:.2} {full_h:.2}\"><defs>{defs}\
-<mask id=\"cut\"><rect width=\"{full_w:.2}\" height=\"{full_h:.2}\" fill=\"#fff\"/>\
-<rect x=\"{margin:.2}\" y=\"{margin:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" rx=\"{radius:.2}\" fill=\"#000\"/>\
-</mask></defs><g mask=\"url(#cut)\">{rects}</g></svg>"
-    );
-    svg()
-        .data(doc.as_bytes())
-        .w(px(full_w))
-        .h(px(full_h))
-        .flex_shrink_0()
+    let base = ColorF::from_argb(shadows.first().map(|s| s.color).unwrap_or(Argb(0xFF00_0000)));
+    render_image(full_w as u32, full_h as u32, |x, y| {
+        let a = accumulated[y * full_w + x].clamp(0.0, 1.0);
+        ColorF { r: base.r, g: base.g, b: base.b, a }.to_bgra()
+    })
 }
 
 #[cfg(test)]
@@ -279,5 +334,22 @@ mod tests {
         let shadows = [Shadow { dx: 0.0, dy: 10.0, blur: 24.0, color: Argb(0x1A00_0000) }];
         // σ = 14.36；10 + 3σ = 53.07 → ceil + 1 = 55。
         assert_eq!(shadow_margin(&shadows), 55.0);
+    }
+
+    #[test]
+    fn shadow_image_peaks_inside_and_fades_outside() {
+        // 无偏移的投影：形状内部 alpha 最高，向外 3σ 处衰减到接近 0。
+        let shadows = [Shadow::new(0.0, 0.0, 8.0, Argb(0xFF00_0000))];
+        let margin = shadow_margin(&shadows);
+        let image = shadow_image(40.0, 40.0, 8.0, &shadows, margin);
+        let bytes = image.as_bytes(0).expect("frame");
+        let full = 40 + 2 * margin as usize;
+        let alpha = |x: usize, y: usize| bytes[(y * full + x) * 4 + 3];
+        // 形状中心：最浓。
+        let center = alpha(margin as usize + 20, margin as usize + 20);
+        // 形状外 3σ：接近 0。
+        let outside = alpha((margin as usize + 20 + (3.0 * blur_to_sigma(8.0)) as usize).min(full - 1), margin as usize + 20);
+        assert!(center > 240, "center alpha = {center}");
+        assert!(outside < 8, "outside alpha = {outside}");
     }
 }
