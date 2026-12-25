@@ -1,0 +1,290 @@
+//! 联机页（空闲态）：每日风景卡 + 版本信息 + 「创建 / 加入」胶囊。
+//!
+//! 对应 Flutter `pages/dashboard_page.dart`（宽屏）、`pages/dashboard_wide_layout.dart`、
+//! `widgets/dashboard_home_panel.dart`（`_IdleHome`）、`dashboard_scenery_card.dart`、
+//! `dashboard_create_join_pill.dart`。
+
+use crate::assets;
+use crate::icons;
+use crate::motion;
+use crate::paint::{self, GradientStop, Shadow};
+use crate::palette::{self, text, Argb};
+use crate::platform;
+use crate::theme;
+use crate::tokens::*;
+use crate::widgets::{self, h_gap, label, label_ellipsis, v_gap};
+use gpui::{
+    Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, ElementId, InteractiveElement,
+    IntoElement, ObjectFit, ParentElement, Pixels, SharedString, StatefulInteractiveElement,
+    Styled, StyledImage, canvas, div, img, point, px, size,
+};
+use std::sync::Arc;
+
+pub type ClickHandler = Arc<dyn Fn(&ClickEvent, &mut gpui::Window, &mut gpui::App)>;
+
+/// 风景卡遮罩（自上而下）：透明到 35%，40% 黑到 72%，70% 黑到底。
+pub const SCENERY_OVERLAY: [(f32, Argb); 3] = [
+    (0.35, Argb(0x0000_0000)),
+    (0.72, Argb(0x6600_0000)),
+    (1.0, Argb(0xB300_0000)),
+];
+
+pub struct Dashboard {
+    pub username: String,
+    pub version: String,
+    pub on_create: ClickHandler,
+    pub on_join: ClickHandler,
+    /// 「创建 / 加入」胶囊入场动画的元素 id 代数。
+    pub entrance_epoch: usize,
+}
+
+/// 宽屏联机页：页面内边距 `(8, 12, 16, 16)`，主体右侧再留 4。
+pub fn dashboard_idle(dash: Dashboard) -> AnyElement {
+    div()
+        .size_full()
+        .pl(px(PAGE_PADDING_H_WITH_SIDE_NAV))
+        .pt(px(SPACE_12))
+        .pr(px(SPACE_16))
+        .pb(px(SPACE_16))
+        .child(div().size_full().pr(px(SPACE_4)).child(idle_home(&dash)))
+        .into_any_element()
+}
+
+/// `_IdleHome`：风景卡吃掉剩余高度；16 后是版本信息与胶囊同一行、底部对齐。
+fn idle_home(dash: &Dashboard) -> gpui::Div {
+    let username = if dash.username.trim().is_empty() {
+        "Player"
+    } else {
+        dash.username.trim()
+    };
+    div()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(scenery_card(username))
+        .child(v_gap(SPACE_16))
+        .child(bottom_row(dash))
+}
+
+/// `DailySceneryCard`：圆角 20、图片等比裁切铺满、自上而下的压暗遮罩、左下角文案。
+fn scenery_card(username: &str) -> gpui::Div {
+    let overlay = canvas(
+        |bounds: Bounds<Pixels>, _window: &mut gpui::Window, _cx: &mut gpui::App| {
+            let width = f32::from(bounds.size.width).max(1.0).round() as u32;
+            let height = f32::from(bounds.size.height).max(1.0).round() as u32;
+            paint::cached_image(format!("scenery-overlay:{width}x{height}"), || {
+                paint::gradient_image(
+                    width,
+                    height,
+                    (0.0, 0.0),
+                    (0.0, height as f32),
+                    &overlay_stops(height as f32),
+                )
+            })
+        },
+        |bounds: Bounds<Pixels>, image, window: &mut gpui::Window, _cx: &mut gpui::App| {
+            let image_size = image.size(0);
+            let _ = window.paint_image(
+                bounds,
+                Bounds {
+                    origin: point(px(0.0), px(0.0)),
+                    size: size(px(image_size.width.0 as f32), px(image_size.height.0 as f32)),
+                },
+                px(0.0).into(),
+                image,
+                0,
+                false,
+            );
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full();
+
+    let white = Argb::rgb(255, 255, 255);
+    div()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .relative()
+        .rounded(px(RADIUS_LG))
+        .overflow_hidden()
+        .child(
+            img(assets::scenery())
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .object_fit(ObjectFit::Cover),
+        )
+        .child(overlay)
+        .child(
+            div()
+                .absolute()
+                .left(px(SPACE_20))
+                .right(px(SPACE_20))
+                .bottom(px(SPACE_20))
+                .flex()
+                .flex_col()
+                .child(label(
+                    format!("欢迎，{username}"),
+                    // headlineSmall：改字重 w800、字距 0.2、行高 1.2。
+                    palette::TextStyleSpec::new(24.0, 800.0, 0.2, 1.2),
+                    white.hsla(),
+                ))
+                .child(v_gap(SPACE_8))
+                .child(label(
+                    "准备好开一局了吗？",
+                    palette::TextStyleSpec::new(14.0, 400.0, 0.25, 1.35),
+                    white.with_alpha(0.88),
+                )),
+        )
+}
+
+fn overlay_stops(height: f32) -> Vec<GradientStop> {
+    let mut stops = vec![paint::stop(0.0, paint::ColorF::from_argb(SCENERY_OVERLAY[0].1))];
+    stops.extend(
+        SCENERY_OVERLAY
+            .iter()
+            .map(|(position, color)| paint::stop(*position, paint::ColorF::from_argb(*color))),
+    );
+    let _ = height;
+    stops
+}
+
+/// 版本信息（左）与「创建 / 加入」胶囊（右）同一行，底部对齐。
+fn bottom_row(dash: &Dashboard) -> gpui::Div {
+    let palette = theme::palette();
+    div()
+        .w_full()
+        .flex()
+        .items_end()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(label(
+                    format!("v{}", dash.version),
+                    text::LABEL_MEDIUM,
+                    palette.text_secondary.hsla(),
+                ))
+                .child(v_gap(SPACE_4))
+                .child(label_ellipsis(
+                    SharedString::from(platform::operating_system_version()),
+                    text::LABEL_SMALL,
+                    palette.text_tertiary.hsla(),
+                )),
+        )
+        .child(h_gap(SPACE_16))
+        .child(create_join_pill(dash))
+}
+
+/// 胶囊高度：外层留白 8 + 可点区 44 + 8。
+pub const PILL_HEIGHT: f32 = 60.0;
+
+/// `CreateJoinPill`：入场时淡入并自下方 8px 回落（`motionPage` / easeOutCubic）。
+///
+/// 外层固定高 68、下边距 -8，为下落位移预留空间而不改变行高（Flutter 用 Transform，不参与布局）。
+fn create_join_pill(dash: &Dashboard) -> gpui::Div {
+    let palette = theme::palette();
+    let create = Arc::clone(&dash.on_create);
+    let join = Arc::clone(&dash.on_join);
+    let on_accent = palette.on_accent.hsla();
+    let accent_hover = palette::mix(palette.accent, palette.on_accent, palette::HOVER_OPACITY);
+    let create_half = div()
+        .id("pill-create")
+        .flex_shrink_0()
+        .min_h(px(44.0))
+        .rounded(px(22.0))
+        .bg(palette.accent.hsla())
+        .px(px(SPACE_16))
+        .py(px(SPACE_12))
+        .flex()
+        .items_center()
+        .hover(move |style| style.bg(accent_hover))
+        .cursor_pointer()
+        .on_click(move |event, window, cx| create(event, window, cx))
+        .child(icons::icon(icons::ADD_CIRCLE_OUTLINE, 18.0, on_accent))
+        .child(h_gap(6.0))
+        .child(label(
+            "创建",
+            palette::TextStyleSpec::new(FONT_EMPHASIS, 700.0, 0.3, 20.0 / 14.0),
+            on_accent,
+        ));
+    let text_secondary = palette.text_secondary.hsla();
+    let accent_muted = palette.accent_muted.hsla();
+    let join_half = div()
+        .id("pill-join")
+        .flex_shrink_0()
+        .min_h(px(44.0))
+        .rounded(px(22.0))
+        .px(px(SPACE_12))
+        .py(px(SPACE_12))
+        .flex()
+        .items_center()
+        .hover(move |style| style.bg(accent_muted))
+        .cursor_pointer()
+        .on_click(move |event, window, cx| join(event, window, cx))
+        .child(icons::icon(icons::PERSON_ADD_ALT_1_OUTLINED, 16.0, text_secondary))
+        .child(h_gap(6.0))
+        .child(label(
+            "加入",
+            palette::TextStyleSpec::new(FONT_EMPHASIS, 600.0, 0.3, 20.0 / 14.0),
+            text_secondary,
+        ));
+    let body = div()
+        .rounded(px(PILL_HEIGHT / 2.0))
+        .bg(palette.card.hsla())
+        .pl(px(SPACE_8))
+        .pr(px(SPACE_12))
+        .py(px(SPACE_8))
+        .flex()
+        .items_center()
+        .child(create_half)
+        .child(h_gap(SPACE_4))
+        .child(join_half);
+    let pill = widgets::shadowed(
+        PILL_HEIGHT / 2.0,
+        &[Shadow::new(0.0, 6.0, 20.0, palette.shadow_soft)],
+        body,
+    );
+    let entrance = Animation::new(MOTION_PAGE).with_easing(motion::pill_entrance);
+    div()
+        .h(px(PILL_HEIGHT + 8.0))
+        .flex_shrink_0()
+        .mb(px(-8.0))
+        .flex()
+        .items_end()
+        .child(pill.with_animation(
+            ElementId::from(("pill-entrance", dash.entrance_epoch)),
+            entrance,
+            |pill, progress| pill.opacity(progress).mb(px(8.0 * progress)),
+        ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pill_geometry_matches_flutter() {
+        // 外层留白 8 + 可点区 44 + 8 = 60；胶囊半径取高度一半。
+        assert_eq!(PILL_HEIGHT, 60.0);
+        assert_eq!(SPACE_8 + 44.0 + SPACE_8, 60.0);
+    }
+
+    #[test]
+    fn scenery_overlay_stops_are_clamped_before_the_first_stop() {
+        let stops = overlay_stops(412.0);
+        assert_eq!(stops.len(), 4);
+        assert_eq!(stops[0].position, 0.0);
+        assert_eq!(stops[1].position, 0.35);
+        assert_eq!(stops[3].position, 1.0);
+        assert_eq!(stops[3].color, paint::ColorF::from_argb(Argb(0xB300_0000)));
+    }
+}
