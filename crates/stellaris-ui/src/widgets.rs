@@ -3,7 +3,6 @@
 //! 每个函数上方的注释写明对应的 Flutter 组件与关键度量，便于逐项对账。
 
 use crate::fonts;
-use crate::icons;
 use crate::paint::{self, GradientStop, Shadow};
 use crate::palette::{self, Argb, TextStyleSpec};
 use crate::theme;
@@ -74,7 +73,7 @@ pub fn shadowed(radius: f32, shadows: &[Shadow], content: impl IntoElement) -> D
             svg.prepaint_at(bounds.origin, window, cx);
             svg
         },
-        |_bounds: Bounds<Pixels>, mut svg: AnyElement, window: &mut gpui::Window, cx: &mut gpui::App| {
+        move |_bounds: Bounds<Pixels>, mut svg: AnyElement, window: &mut gpui::Window, cx: &mut gpui::App| {
             svg.paint(window, cx);
         },
     )
@@ -105,7 +104,7 @@ pub fn card_shadow() -> Shadow {
 
 /// `GlassCapsule`：磨砂底 + 高光描边 + 柔和投影。
 ///
-/// 三色标对角渐变由 [`glass_gradient`] 逐像素求值；`BackdropFilter` 的模糊在
+/// 三色标对角渐变逐像素求值；`BackdropFilter` 的模糊在
 /// 均匀页底上不可见（侧栏下方只有页面底色），窄屏内容滚入胶囊下方时再补。
 pub fn glass_capsule(width: f32, height: f32, content: impl IntoElement) -> Div {
     let palette = theme::palette();
@@ -114,12 +113,12 @@ pub fn glass_capsule(width: f32, height: f32, content: impl IntoElement) -> Div 
     let rim = Argb::rgb(255, 255, 255).with_alpha(if is_dark { 0.10 } else { 0.85 });
     let (w, h) = (width as u32, height as u32);
     let glass = canvas(
-        move |bounds: Bounds<Pixels>, _window: &mut gpui::Window, _cx: &mut gpui::App| {
+        move |_bounds: Bounds<Pixels>, _window: &mut gpui::Window, _cx: &mut gpui::App| {
             paint::cached_image(format!("glass:{w}x{h}:{}", theme::id() as u8), || {
                 paint::gradient_image(w, h, (0.0, 0.0), (width, height), &glass_stops())
             })
         },
-        |bounds: Bounds<Pixels>, image, window: &mut gpui::Window, _cx: &mut gpui::App| {
+        move |bounds: Bounds<Pixels>, image, window: &mut gpui::Window, _cx: &mut gpui::App| {
             let size = image.size(0);
             let image_bounds = Bounds {
                 origin: gpui::point(px(0.0), px(0.0)),
@@ -180,7 +179,7 @@ pub trait BorderWidth: Styled {
 
 impl<E: Styled> BorderWidth for E {
     fn border_width(mut self, width: f32) -> Self {
-        self.style_mut().border_widths = Some(px(width).into());
+        self.style().border_widths = Some(px(width).into());
         self
     }
 }

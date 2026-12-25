@@ -11,8 +11,8 @@ use crate::theme;
 use crate::tokens::*;
 use crate::widgets::{self, BorderWidth, label};
 use gpui::{
-    Animation, AnimationExt, ClickEvent, Div, ElementId, Hsla, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, SharedString, StatefulInteractiveElement,
+    Animation, AnimationExt, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ObjectFit,
+    ParentElement, SharedString, Stateful, StatefulInteractiveElement,
     Styled, StyledImage, div, img, linear_color_stop, linear_gradient, px,
 };
 use std::cell::Cell;
@@ -208,7 +208,7 @@ pub fn avatar_widget(size: f32) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .child(icons::icon(icons::PERSON, size * 0.5, theme::palette().text_primary.hsla())),
+        .child(icons::icon(icons::PERSON, size * 0.5, theme::palette().text_primary.hsla()))
 }
 
 /// 胶囊内容：用弹簧动画驱动指示器位置（每次起跳换一个元素 id，从头播放）。
@@ -341,7 +341,7 @@ fn indicator(center_position: f32, liquid_amount: f32, speed: f32, velocity: f32
 }
 
 /// `_SideNavItem`：图标在上、文字在下；配色与尺寸由指示器位置连续驱动。
-fn nav_item(index: usize, render_position: f32, on_select: &SelectHandler) -> Div {
+fn nav_item(index: usize, render_position: f32, on_select: &SelectHandler) -> Stateful<Div> {
     let palette = theme::palette();
     let selectedness = (1.0 - (render_position - index as f32).abs()).clamp(0.0, 1.0);
     let icon_color = palette::mix(palette.text_tertiary, palette.accent, selectedness);
