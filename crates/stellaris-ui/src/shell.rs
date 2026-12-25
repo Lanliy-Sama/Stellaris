@@ -13,11 +13,12 @@ use crate::icons;
 use crate::motion;
 use crate::nav::{self, LeftNav, Liquid, NAV_LABELS};
 use crate::palette;
+use crate::servers;
 use crate::theme;
 use crate::tokens::*;
 use crate::widgets::{self, h_gap, label};
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, ElementId, InteractiveElement,
+    Animation, AnimationExt, AnyElement, ClickEvent, Context, ElementId, InteractiveElement,
     IntoElement, MouseButton, ParentElement, Render, Stateful, StatefulInteractiveElement, Styled,
     Window, div, px,
 };
@@ -45,17 +46,32 @@ pub struct Shell {
     pub switch_epoch: u64,
     /// 本次切换方向：+1 新页在右，-1 在左。
     pub direction: f32,
+    /// 离线截图用示例数据（`STELLARIS_SAMPLE_SERVERS=1`）。
+    pub sample_servers: bool,
 }
 
 impl Shell {
     pub fn new(username: String, cx: &mut Context<Self>) -> Self {
+        // 无头截图可指定初始页签（`STELLARIS_TAB=servers` / 序号）。
+        let selected = std::env::var("STELLARIS_TAB")
+            .ok()
+            .and_then(|tab| {
+                NAV_LABELS
+                    .iter()
+                    .position(|label| *label == tab)
+                    .or_else(|| tab.parse::<usize>().ok())
+            })
+            .map(|index| index.min(NAV_LABELS.len() - 1))
+            .unwrap_or(0);
+        let sample_servers = std::env::var("STELLARIS_SAMPLE_SERVERS").as_deref() == Ok("1");
         Shell {
-            selected: 0,
+            selected,
             previous: None,
-            liquid: Liquid::new(NAV_LABELS.len(), 0, cx.reduce_motion()),
+            liquid: Liquid::new(NAV_LABELS.len(), selected, cx.reduce_motion()),
             username,
             switch_epoch: 0,
             direction: 1.0,
+            sample_servers,
         }
     }
 
@@ -134,26 +150,56 @@ impl Shell {
         page_width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let content: AnyElement = if index == 0 {
-            let on_create: ClickHandler = Arc::new(cx.listener(
-                |_this: &mut Shell, _event: &ClickEvent, _window: &mut Window, _cx: &mut Context<Shell>| {
-                    // 创建房间对话框在后续里程碑接入。
-                },
-            ));
-            let on_join: ClickHandler = Arc::new(cx.listener(
-                |_this: &mut Shell, _event: &ClickEvent, _window: &mut Window, _cx: &mut Context<Shell>| {
-                    // 加入房间对话框在后续里程碑接入。
-                },
-            ));
-            dashboard::dashboard_idle(dashboard::Dashboard {
-                username: self.username.clone(),
-                version: env!("CARGO_PKG_VERSION").to_owned(),
-                on_create,
-                on_join,
-                entrance_epoch: 0,
-            })
-        } else {
-            widgets::placeholder_page(NAV_LABELS[index])
+        let content: AnyElement = match index {
+            0 => {
+                let on_create: ClickHandler = Arc::new(cx.listener(
+                    |_this: &mut Shell, _event: &ClickEvent, _window: &mut Window, _cx: &mut Context<Shell>| {
+                        // 创建房间对话框在后续里程碑接入。
+                    },
+                ));
+                let on_join: ClickHandler = Arc::new(cx.listener(
+                    |_this: &mut Shell, _event: &ClickEvent, _window: &mut Window, _cx: &mut Context<Shell>| {
+                        // 加入房间对话框在后续里程碑接入。
+                    },
+                ));
+                dashboard::dashboard_idle(dashboard::Dashboard {
+                    username: self.username.clone(),
+                    version: env!("CARGO_PKG_VERSION").to_owned(),
+                    on_create,
+                    on_join,
+                    entrance_epoch: 0,
+                })
+            }
+            1 => {
+                let on_add: ClickHandler = Arc::new(cx.listener(
+                    |_this: &mut Shell, _event: &ClickEvent, _window: &mut Window, _cx: &mut Context<Shell>| {
+                        // 添加服务器对话框在后续里程碑接入。
+                    },
+                ));
+                let on_refresh: ClickHandler = Arc::new(cx.listener(
+                    |_this: &mut Shell, _event: &ClickEvent, _window: &mut Window, _cx: &mut Context<Shell>| {
+                        // 探测流程在后续里程碑接入。
+                    },
+                ));
+                let on_import_export: ClickHandler = Arc::new(cx.listener(
+                    |_this: &mut Shell, _event: &ClickEvent, _window: &mut Window, _cx: &mut Context<Shell>| {
+                        // 导入 / 导出菜单在后续里程碑接入。
+                    },
+                ));
+                servers::servers_page(servers::ServersView {
+                    rows: if self.sample_servers {
+                        servers::sample_rows()
+                    } else {
+                        Vec::new()
+                    },
+                    probing: false,
+                    last_probe_at: None,
+                    on_add,
+                    on_refresh,
+                    on_import_export,
+                })
+            }
+            _ => widgets::placeholder_page(NAV_LABELS[index]),
         };
         let epoch = self.switch_epoch;
         if epoch == 0 {

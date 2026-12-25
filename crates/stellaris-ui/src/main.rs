@@ -6,6 +6,8 @@
 //! 相关环境变量（仅截图 / 调试用）：
 //! - `STELLARIS_CAPTURE_PLATFORM`：覆盖平台判定（复现另一平台的布局）；
 //! - `STELLARIS_CAPTURE_OS`：固定首页版本行的系统文案；
+//! - `STELLARIS_TAB`：初始页签（序号或导航标签，截图复现用）；
+//! - `STELLARIS_SAMPLE_SERVERS`：置 1 时服务器页填充离线示例数据；
 //! - `STELLARIS_THEME`：主题索引或标签；
 //! - `STELLARIS_OFFLINE`：不发起任何远程请求。
 
@@ -20,6 +22,7 @@ mod paint;
 mod palette;
 mod platform;
 mod scene_dump;
+mod servers;
 mod shell;
 mod theme;
 mod tokens;
@@ -41,10 +44,11 @@ fn main() {
             eprintln!("[stellaris] run closure entered");
             fonts::resolve(cx);
             eprintln!(
-                "[stellaris] platform={} offline={} theme={}",
+                "[stellaris] platform={} offline={} theme={} tab={:?}",
                 platform::operating_system(),
                 platform::offline(),
-                theme::id().label()
+                theme::id().label(),
+                std::env::var("STELLARIS_TAB").ok(),
             );
 
             // 首次启动且从未设置昵称：Flutter 会先引导设置头像与昵称；该对话框在后续里程碑接入。
