@@ -179,7 +179,8 @@ pub trait BorderWidth: Styled {
 
 impl<E: Styled> BorderWidth for E {
     fn border_width(mut self, width: f32) -> Self {
-        self.style().border_widths = Some(px(width).into());
+        // StyleRefinement.border_widths 是 EdgesRefinement<AbsoluteLength>（非 Option）。
+        self.style().border_widths = px(width).into();
         self
     }
 }
