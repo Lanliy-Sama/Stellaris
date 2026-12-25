@@ -69,6 +69,7 @@ impl ServerStatus {
     }
 }
 
+#[derive(Clone, Debug)]
 pub struct ServerRow {
     pub name: String,
     pub url: String,
