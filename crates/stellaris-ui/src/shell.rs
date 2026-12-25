@@ -2,7 +2,10 @@
 //!
 //! 对应 Flutter `ui/shell/shell.dart`（宽屏分支）、`widgets/desktop_title_bar.dart`、
 //! `widgets/chrome_bar.dart`、`widgets/window_button.dart`、`shell_tab_pane.dart`。
-//! 页签区用绝对定位铺满标题栏以下（确定高度，与 Flutter 的 `Expanded` 等价）。
+//!
+//! 布局策略：窗口尺寸固定 940×560，内容列用单层绝对定位（left 92，占满剩余），
+//! 内部全部流内 + 显式像素尺寸 —— 避免 taffy 嵌套百分比拉伸与 absolute 偏移
+//! 重复累计两类问题（详见 run 40–46 的场景导出对账）。
 
 use crate::dashboard::{self, ClickHandler};
 use crate::fonts;
@@ -23,6 +26,10 @@ use std::time::Instant;
 
 /// 桌面窗口标题栏高度（`ChromeBar(minHeight: 44)`）。
 pub const TITLE_BAR_HEIGHT: f32 = 44.0;
+/// 页签区高度 = 窗口高 - 标题栏。
+pub const TAB_BODY_HEIGHT: f32 = WINDOW_HEIGHT - TITLE_BAR_HEIGHT;
+/// 内容列宽度 = 窗口宽 - 侧栏占位。
+pub const CONTENT_WIDTH: f32 = WINDOW_WIDTH - SIDE_NAV_WIDTH;
 /// 窗口控制按钮尺寸（`WindowButton`）。
 pub const WINDOW_BUTTON_WIDTH: f32 = 46.0;
 pub const WINDOW_BUTTON_HEIGHT: f32 = 32.0;
@@ -86,7 +93,6 @@ impl Shell {
         div()
             .w_full()
             .h(px(TITLE_BAR_HEIGHT))
-            .flex_shrink_0()
             .flex()
             .items_center()
             .px(px(SPACE_12))
@@ -113,7 +119,7 @@ impl Shell {
     /// 页签内容区：先画退场的旧页，再把当前页画在最上层（`ShellTabStack`）。
     fn tab_body(&self, window_width: f32, cx: &mut Context<Self>) -> gpui::Div {
         let page_width = window_width - SIDE_NAV_WIDTH;
-        let mut body = div().size_full().relative();
+        let mut body = div().w(px(CONTENT_WIDTH)).h(px(TAB_BODY_HEIGHT)).relative();
         if let Some(previous) = self.previous {
             body = body.child(self.tab_pane(previous, false, page_width, cx));
         }
@@ -189,27 +195,20 @@ impl Render for Shell {
             .font_family(fonts::family())
             .bg(palette.background.hsla())
             .relative()
+            // 侧栏占位：真正的侧栏画在上层，让胶囊的投影能越过内容区左边界。
+            .child(div().w(px(SIDE_NAV_WIDTH)).h_full().flex_shrink_0())
             .child(
-                div().size_full().flex()
-                    // 只占位：真正的侧栏画在上层，让胶囊的投影能越过内容区左边界。
-                    .child(div().w(px(SIDE_NAV_WIDTH)).h_full().flex_shrink_0())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .relative()
-                            .child(self.title_bar(cx))
-                            // 页签区绝对定位铺满标题栏以下：高度确定，不依赖嵌套百分比。
-                            .child(
-                                self.tab_body(width, cx)
-                                    .absolute()
-                                    .top(px(TITLE_BAR_HEIGHT))
-                                    .left_0()
-                                    .right_0()
-                                    .bottom_0(),
-                            ),
-                    ),
+                // 内容列：单层绝对定位（left 92，占满剩余），内部全流内。
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(SIDE_NAV_WIDTH))
+                    .w(px(CONTENT_WIDTH))
+                    .h(px(WINDOW_HEIGHT))
+                    .flex()
+                    .flex_col()
+                    .child(self.title_bar(cx))
+                    .child(self.tab_body(width, cx)),
             )
             .child(nav::left_nav(LeftNav { liquid: self.liquid, on_select, on_avatar }))
     }
@@ -248,6 +247,8 @@ mod tests {
         // 页面内容区：x 从侧栏占位 92 起，标题栏 44 高。
         assert_eq!(SIDE_NAV_WIDTH, 92.0);
         assert_eq!(TITLE_BAR_HEIGHT, 44.0);
+        assert_eq!(TAB_BODY_HEIGHT, 516.0);
+        assert_eq!(CONTENT_WIDTH, 848.0);
         // 联机页内边距 (8, 12, 16, 16) + 右侧 4。
         let content_left = SIDE_NAV_WIDTH + PAGE_PADDING_H_WITH_SIDE_NAV;
         let content_right = WINDOW_WIDTH - SPACE_16 - SPACE_4;
