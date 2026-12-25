@@ -15,8 +15,8 @@ use crate::theme;
 use crate::tokens::*;
 use crate::widgets::{self, h_gap, label, label_ellipsis, v_gap, BorderWidth};
 use gpui::{
-    AnyElement, Div, FluentBuilder, Hsla, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, px,
+    AnyElement, Div, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, div, px, prelude::FluentBuilder,
 };
 use std::sync::Arc;
 
@@ -186,7 +186,11 @@ fn page_header(view: &ServersView) -> Div {
 }
 
 /// `GlassIconButton`：与悬浮胶囊同款磨砂玻璃圆形按钮（40×40）。
-fn glass_icon_button(id: &'static str, icon_path: &'static str, on_click: ClickHandler) -> Div {
+fn glass_icon_button(
+    id: &'static str,
+    icon_path: &'static str,
+    on_click: ClickHandler,
+) -> Stateful<Div> {
     let palette = theme::palette();
     let hover = palette::mix(palette.accent, palette.on_accent, palette::HOVER_OPACITY);
     widgets::glass_capsule(
@@ -206,7 +210,7 @@ fn glass_icon_button(id: &'static str, icon_path: &'static str, on_click: ClickH
 }
 
 /// 页头主色「添加」胶囊：高 40、水平内边距 16、图标 18 + 间隔 4 + 文案。
-fn add_pill(on_add: ClickHandler) -> Div {
+fn add_pill(on_add: ClickHandler) -> Stateful<Div> {
     let palette = theme::palette();
     let on_accent = palette.on_accent.hsla();
     let hover = palette::mix(palette.accent, palette.on_accent, palette::HOVER_OPACITY);
@@ -439,7 +443,7 @@ fn switch_widget(on: bool) -> Div {
 }
 
 /// 桌面端「更多」菜单按钮：40×40、图标 20。
-fn menu_button() -> Div {
+fn menu_button() -> Stateful<Div> {
     let palette = theme::palette();
     let hover = palette::mix(palette.accent, palette.on_accent, palette::HOVER_OPACITY);
     div()
