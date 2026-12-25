@@ -269,9 +269,9 @@ mod tests {
 
     #[test]
     fn tab_transition_constants_match_flutter() {
-        assert_eq((EXIT_FRACTION), 0.28);
-        assert_eq((motion::TAB_SLIDE), 0.022);
-        assert_eq(EASE_OUT_CUBIC.transform(1.0), 1.0);
-        assert_eq(EASE_IN_CUBIC.transform(0.0), 0.0);
+        assert_eq!(EXIT_FRACTION, 0.28);
+        assert_eq!(motion::TAB_SLIDE, 0.022);
+        assert_eq!(EASE_OUT_CUBIC.transform(1.0), 1.0);
+        assert_eq!(EASE_IN_CUBIC.transform(0.0), 0.0);
     }
 }
