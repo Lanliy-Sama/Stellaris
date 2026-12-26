@@ -56,7 +56,7 @@ ICONS = [
     ("MORE_VERT", "more_vert", FILLED),
     # Favorites page.
     ("BOOKMARK_ADD_OUTLINED", "bookmark_add", OUTLINED),
-    ("SEARCH_OFF", "search_off", ROUNDED),
+    ("SEARCH_OFF", "search_off", ROUND),
 ]
 
 
@@ -113,7 +113,7 @@ def main() -> int:
         "//! 常量值为 SVG path data，viewBox 为 `0 0 24 24`，按非零环绕规则填充。",
         "#![allow(dead_code)]",
         "",
-        "pub const VIEWBOX: &str = \"0 0 24 24\";",
+        'pub const VIEWBOX: &str = "0 0 24 24";',
         "",
     ]
     missing = []
@@ -126,7 +126,7 @@ def main() -> int:
         if not data:
             missing.append((name, icon, theme))
             continue
-        lines.append(f"pub const {name}: &str = \"{data}\";")
+        lines.append(f'pub const {name}: &str = "{data}";')
     lines.append("")
     output.write_text("\n".join(lines), encoding="utf-8", newline="\n")
     print(f"wrote {output} ({len(ICONS) - len(missing)}/{len(ICONS)} icons)")
