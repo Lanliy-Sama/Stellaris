@@ -59,6 +59,19 @@ pub const ADD: &str = data::ADD;
 pub const ARROW_BACK: &str = data::ARROW_BACK;
 pub const MORE_VERT: &str = data::MORE_VERT;
 
+// ---- 收藏页（4.0.0 母版没有 bookmark_add，用描边书签兑底） ----
+pub const SEARCH_OFF: &str = data::SEARCH_OFF;
+
+// ---- 设置页（window / celebration 无变体目录，用同形状老图标兑底） ----
+pub const PALETTE_OUTLINED: &str = data::PALETTE_OUTLINED;
+pub const WEB_ASSET_OUTLINED: &str = data::WEB_ASSET_OUTLINED;
+pub const LOGIN_ROUNDED: &str = data::LOGIN_ROUNDED;
+pub const SYSTEM_UPDATE_OUTLINED: &str = data::SYSTEM_UPDATE_OUTLINED;
+pub const SCIENCE_OUTLINED: &str = data::SCIENCE_OUTLINED;
+pub const CELEBRATION: &str = data::CELEBRATION;
+pub const LINK_OFF_ROUNDED: &str = data::LINK_OFF_ROUNDED;
+pub const CHEVRON_RIGHT_ROUNDED: &str = data::CHEVRON_RIGHT_ROUNDED;
+
 /// 导航项：对应 Flutter `NavigationItem(icon, activeIcon, label)`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NavIcon {

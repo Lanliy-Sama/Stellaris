@@ -14,7 +14,7 @@ use crate::palette::{self, text, Argb};
 use crate::shell::TAB_BODY_HEIGHT;
 use crate::theme;
 use crate::tokens::*;
-use crate::widgets::{self, h_gap, label, label_ellipsis, v_gap};
+use crate::widgets::{self, h_gap, label, label_ellipsis, v_gap, BorderWidth};
 use gpui::{AnyElement, Div, Hsla, IntoElement, ParentElement, SharedString, Styled, div, px};
 
 /// 页头高度：12 + bodySmall 行 16 + 8。
@@ -278,7 +278,7 @@ fn grouped_tile(icon: &'static str, label_text: &str, subtitle: Option<&str>, tr
             tile.child(icons::icon(
                 icons::CHEVRON_RIGHT_ROUNDED,
                 24.0,
-                palette.text_secondary.with_alpha(0.65).hsla(),
+                palette.text_secondary.with_alpha(0.65),
             ))
         }
         TileTrailing::Switch(on) => tile.child(m3_switch(on)),
