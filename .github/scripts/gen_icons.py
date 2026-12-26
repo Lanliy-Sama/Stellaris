@@ -54,8 +54,9 @@ ICONS = [
     ("ADD", "add", FILLED),
     ("ARROW_BACK", "arrow_back", FILLED),
     ("MORE_VERT", "more_vert", FILLED),
-    # Favorites page.
-    ("BOOKMARK_ADD_OUTLINED", "bookmark_add", OUTLINED),
+    # Favorites page. 4.0.0 母版没有 bookmark_add 的 outlined 目录，
+    # 空态大图标用同形状的 FILLED 兑底。
+    ("BOOKMARK_ADD", "bookmark_add", FILLED),
     ("SEARCH_OFF", "search_off", ROUND),
 ]
 

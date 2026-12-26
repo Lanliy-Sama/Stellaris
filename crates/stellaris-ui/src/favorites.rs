@@ -319,7 +319,7 @@ fn bookmark_card(bookmark: &BookmarkRow, cell_w: f32, cell_h: f32, on_join: &Cli
     ))
 }
 
-/// `_FallbackCover`：accentMuted 底 + 手柄图标 + 游戏名（无封面资产时的兜底）。
+/// `_FallbackCover`：accentMuted 底 + 手柄图标 + 游戏名（无封面资产时的兑底）。
 fn fallback_cover(bookmark: &BookmarkRow) -> Div {
     let palette = theme::palette();
     div()
@@ -354,7 +354,7 @@ fn empty_state(view: &FavoritesView) -> Div {
         .justify_center()
         .p(px(SPACE_32))
         .child(icons::icon(
-            icons::BOOKMARK_ADD_OUTLINED,
+            icons::BOOKMARK_ADD,
             72.0,
             palette.text_tertiary.hsla(),
         ))
