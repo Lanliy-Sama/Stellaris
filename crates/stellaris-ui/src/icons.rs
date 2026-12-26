@@ -71,6 +71,15 @@ pub const SCIENCE_OUTLINED: &str = data::SCIENCE_OUTLINED;
 pub const CELEBRATION: &str = data::CELEBRATION;
 pub const LINK_OFF_ROUNDED: &str = data::LINK_OFF_ROUNDED;
 pub const CHEVRON_RIGHT_ROUNDED: &str = data::CHEVRON_RIGHT_ROUNDED;
+pub const GPP_MAYBE_OUTLINED: &str = data::GPP_MAYBE_OUTLINED;
+pub const HUB_OUTLINED: &str = data::HUB_OUTLINED;
+pub const SPEED_OUTLINED: &str = data::SPEED_OUTLINED;
+pub const SETTINGS_ETHERNET_OUTLINED: &str = data::SETTINGS_ETHERNET_OUTLINED;
+pub const INFO_OUTLINE_ROUNDED: &str = data::INFO_OUTLINE_ROUNDED;
+pub const POWER_SETTINGS_NEW_OUTLINED: &str = data::POWER_SETTINGS_NEW_OUTLINED;
+pub const ADMIN_PANEL_SETTINGS_OUTLINED: &str = data::ADMIN_PANEL_SETTINGS_OUTLINED;
+pub const PUBLIC_OUTLINED: &str = data::PUBLIC_OUTLINED;
+pub const LAN_OUTLINED: &str = data::LAN_OUTLINED;
 
 /// 导航项：对应 Flutter `NavigationItem(icon, activeIcon, label)`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

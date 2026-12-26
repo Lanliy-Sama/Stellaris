@@ -1,4 +1,4 @@
-//! 设置页（宽屏）：账号卡 + 外观 / 应用 / 网络 / 其他分区。
+//! 设置页（宽屏）：账号卡 + 外观 / Windows / 应用 / 网络 / 其他分区。
 //!
 //! 对应 Flutter `ui/pages/settings/settings_main_page.dart`（宽屏首屏）、
 //! `stellaris_grouped_tile.dart`（MD3 设置行）、`stellaris_settings_section.dart`、
@@ -127,7 +127,74 @@ fn body(view: &SettingsView) -> Div {
                 Some("关闭后只用离线邀请链接分享和加入，不连接短码服务器"),
                 TileTrailing::Switch(true),
             ),
-        ]));
+        ]))
+        .child(v_gap(SECTION_GAP));
+    body = body
+        .child(section("Windows"))
+        .child(settings_card(vec![
+            grouped_tile(
+                icons::POWER_SETTINGS_NEW_OUTLINED,
+                "开机启动",
+                Some("登录 Windows 后自动启动 Stellaris Game"),
+                TileTrailing::Switch(false),
+            ),
+            grouped_tile(
+                icons::ADMIN_PANEL_SETTINGS_OUTLINED,
+                "关闭 UAC",
+                Some("更改设置后需重启系统生效"),
+                TileTrailing::Switch(false),
+            ),
+        ]))
+        .child(v_gap(SECTION_GAP));
+    body = body
+        .child(section("网络"))
+        .child(settings_card(vec![
+            grouped_tile(
+                icons::GPP_MAYBE_OUTLINED,
+                "关闭防火墙",
+                Some("当前已开启"),
+                TileTrailing::Switch(false),
+            ),
+            grouped_tile(
+                icons::HUB_OUTLINED,
+                "禁用 P2P",
+                Some("仅通过中继通信，更改后需重启房间生效"),
+                TileTrailing::Switch(false),
+            ),
+            grouped_tile(
+                icons::SPEED_OUTLINED,
+                "网络测速",
+                Some("测试延迟与上下行速度"),
+                TileTrailing::Chevron,
+            ),
+            grouped_tile(
+                icons::SETTINGS_ETHERNET_OUTLINED,
+                "自动分配虚拟IP",
+                Some("关闭后可手动设置虚拟 IP，更改后需重启房间生效"),
+                TileTrailing::Switch(true),
+            ),
+            grouped_tile(
+                icons::LAN_OUTLINED,
+                "虚拟IPv4地址",
+                Some("未设置，点击填写"),
+                TileTrailing::Chevron,
+            ),
+            grouped_tile(
+                icons::PUBLIC_OUTLINED,
+                "虚拟IPv6地址",
+                Some("未设置，点击填写"),
+                TileTrailing::Chevron,
+            ),
+        ]))
+        .child(v_gap(SECTION_GAP));
+    body = body
+        .child(section("其他"))
+        .child(settings_card(vec![grouped_tile(
+            icons::INFO_OUTLINE_ROUNDED,
+            "关于 Stellaris Game",
+            None,
+            TileTrailing::Chevron,
+        )]));
     body
 }
 
