@@ -54,7 +54,7 @@ ICONS = [
     ("ADD", "add", FILLED),
     ("ARROW_BACK", "arrow_back", FILLED),
     ("MORE_VERT", "more_vert", FILLED),
-    # Favorites page（4.0.0 母版没有 bookmark_add，空态用描边书签兑底）。
+    # Favorites page（4.0.0 母版没有 bookmark_add，空态用描边书签兜底）。
     ("SEARCH_OFF", "search_off", ROUND),
 ]
 
@@ -62,7 +62,9 @@ ICONS = [
 def fetch(url: str, cache: pathlib.Path) -> str | None:
     if cache.exists():
         return cache.read_text(encoding="utf-8")
-    for attempt in range(4):
+    # 8 次重试：raw.githubusercontent 偶发整段 503（数分钟窗口），抖动恢复后
+    # 剩余图标会一次性全部成功；4 次重试（约 20s）不够穿过抖动窗口。
+    for attempt in range(8):
         try:
             with urllib.request.urlopen(url, timeout=30) as response:
                 text = response.read().decode("utf-8")
