@@ -92,7 +92,7 @@ fn body(view: &SettingsView) -> Div {
         .child(section("应用"))
         .child(settings_card(vec![
             grouped_tile(
-                icons::WINDOW,
+                icons::WEB_ASSET_OUTLINED,
                 "关闭时最小化到托盘",
                 Some("点击关闭时最小化到托盘区"),
                 TileTrailing::Switch(false),

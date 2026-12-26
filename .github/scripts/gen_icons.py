@@ -56,9 +56,9 @@ ICONS = [
     ("MORE_VERT", "more_vert", FILLED),
     # Favorites page（4.0.0 母版没有 bookmark_add，空态用描边书签兑底）。
     ("SEARCH_OFF", "search_off", ROUND),
-    # Settings page（4.0.0 没有 window / celebration 的 outlined 目录，用 filled 兑底）。
+    # Settings page（4.0.0 没有 window / celebration 的变体目录，用同形状老图标兑底）。
     ("PALETTE_OUTLINED", "palette", OUTLINED),
-    ("WINDOW", "window", FILLED),
+    ("WEB_ASSET_OUTLINED", "web_asset", OUTLINED),
     ("LOGIN_ROUNDED", "login", ROUND),
     ("SYSTEM_UPDATE_OUTLINED", "system_update", OUTLINED),
     ("SCIENCE_OUTLINED", "science", OUTLINED),
