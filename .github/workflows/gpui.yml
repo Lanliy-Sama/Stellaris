@@ -267,6 +267,68 @@ jobs:
           fi
           echo "ALL_SERVER_ASSERTIONS_PASSED"
 
+          # ---- 收藏页第三场景：初始页签 = 收藏 + 离线示例数据 ----
+          echo "----- favorites scene capture -----"
+          rm -f "$GITHUB_WORKSPACE/gpui-favorites.png"
+          export GPUI_CAPTURE_PATH="$GITHUB_WORKSPACE/gpui-favorites.png"
+          export STELLARIS_TAB=favorites
+          export STELLARIS_SAMPLE_BOOKMARKS=1
+          "$BIN" > "$RUNNER_TEMP/gpui-favorites.log" 2>&1 &
+          APP_PID=$!
+          CAPTURED=0
+          for _ in $(seq 1 60); do
+            if [ -s "$GPUI_CAPTURE_PATH" ]; then CAPTURED=1; break; fi
+            if ! kill -0 "$APP_PID" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          echo "----- gpui-favorites.log（收藏页场景导出）-----"
+          cat "$RUNNER_TEMP/gpui-favorites.log" || true
+          kill "$APP_PID" 2>/dev/null || true
+
+          if [ "$CAPTURED" -ne 1 ]; then
+            echo "::error::收藏页未写出读回截图，详见 gpui-favorites.log"
+            exit 1
+          fi
+
+          PNG="$GPUI_CAPTURE_PATH"
+          LOG="$RUNNER_TEMP/gpui-favorites.log"
+          echo "----- favorites pixel stats -----"
+          identify "$PNG"
+          convert "$PNG" -format "colors=%k mean=%[fx:mean]\n" info:
+          FCOLORS=$(convert "$PNG" -format "%k" info: 2>/dev/null || echo 0)
+          if [ "$FCOLORS" -le 1 ]; then
+            echo "::error::收藏页读回截图为单色"
+            exit 1
+          fi
+
+          # 网格几何：页头 36 + 置顶标题 12+24 + 网格 12 → 置顶卡顶 = 128。
+          # 单元 153.6×207.6（maxCrossAxisExtent 180 / ratio 0.74）。
+          expect "favorites header background"            300  50  230 222 214
+          # 置顶卡 fallback 封面 accentMuted #C9BDB3，取封面左侧空白。
+          expect "favorites cover fallback"               150 200  201 189 179
+          # 置顶卡底部文字区 card 白底（封面 149.6 高 → 文字区 277.6..335.6）。
+          expect "favorites card text area"               150 320  255 255 255
+          # 第二段网格第一张卡（x 265.6..419.2，y 383.6 起被裁剪）。
+          expect "favorites second grid card"             300 400  255 255 255
+          # 菜单圆钮：黑 45% 叠在 accentMuted 上 ≈ (111,104,98)，圆心附近 (238,143)。
+          expect "favorites menu dot"                     238 143  111 104  98
+
+          echo "----- favorites scene assertions -----"
+          # 置顶卡：内容左缘 100，网格起点 y 128，单元 153.6×207.6，圆角 18。
+          scene_expect 'Q [0-9]+ x=100\.0 y=128\.0 w=153\.6 h=207\.[0-9] bw=0,0,0,0 r=18\.0,18\.0,18\.0,18\.0 ' 'pinned grid card 153.6x207.6 r18 @ (100,128)'
+          # 置顶徽章：封面左上 (6,6)，黑 55% 圆底 20×20 r10。
+          scene_expect 'Q [0-9]+ x=106\.0 y=134\.0 w=20\.0 h=20\.0 bw=0,0,0,0 r=10\.0,10\.0,10\.0,10\.0 ' 'pin badge 20x20 r10 @ (106,134)'
+          # 菜单圆钮：封面右上内缩 2，26×26 r13（left = 100 + 153.6 - 2 - 26）。
+          scene_expect 'Q [0-9]+ x=225\.6 y=130\.0 w=26\.0 h=26\.0 bw=0,0,0,0 r=13\.0,13\.0,13\.0,13\.0 ' 'menu dot 26x26 r13 @ (225.6,130)'
+          # 页头副标题「3 个房间」从内容左缘 100 开始。
+          scene_expect 'T x=10[0-9]\.[0-9] ' 'favorites subtitle glyph near x=100'
+
+          if [ "$FAIL" -ne 0 ]; then
+            echo "::error::收藏页校准未通过（见上方 FAIL 行）"
+            exit 1
+          fi
+          echo "ALL_FAVORITES_ASSERTIONS_PASSED"
+
       - name: 📦 整理可执行文件
         if: success()
         run: |
@@ -291,10 +353,12 @@ jobs:
           path: |
             gpui-home.png
             gpui-servers.png
+            gpui-favorites.png
             gpui-capture.txt
             gpui-pixel-stats.txt
             ${{ runner.temp }}/gpui.log
             ${{ runner.temp }}/gpui-servers.log
+            ${{ runner.temp }}/gpui-favorites.log
             ${{ runner.temp }}/xvfb.log
           if-no-files-found: warn
           retention-days: 14
