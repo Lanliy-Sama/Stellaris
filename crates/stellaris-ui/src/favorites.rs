@@ -235,8 +235,10 @@ fn grid_section(
 fn bookmark_card(bookmark: &BookmarkRow, cell_w: f32, cell_h: f32, on_join: &ClickHandler) -> Div {
     let cover_h = cell_h - CARD_TEXT_BLOCK;
     let menu_left = cell_w - SPACE_2 - 26.0;
+    let card_id = SharedString::from(format!("bookmark-{}", bookmark.name));
     div().child(widgets::card(
         div()
+            .id(card_id)
             .w(px(cell_w))
             .h(px(cell_h))
             .cursor_pointer()
@@ -319,7 +321,7 @@ fn bookmark_card(bookmark: &BookmarkRow, cell_w: f32, cell_h: f32, on_join: &Cli
     ))
 }
 
-/// `_FallbackCover`：accentMuted 底 + 手柄图标 + 游戏名（无封面资产时的兑底）。
+/// `_FallbackCover`：accentMuted 底 + 手柄图标 + 游戏名（无封面资产时的兜底）。
 fn fallback_cover(bookmark: &BookmarkRow) -> Div {
     let palette = theme::palette();
     div()
