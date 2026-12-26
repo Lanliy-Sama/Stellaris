@@ -150,13 +150,13 @@ fn body(view: &SettingsView) -> Div {
         .child(section("网络"))
         .child(settings_card(vec![
             grouped_tile(
-                icons::GPP_MAYBE_OUTLINED,
+                icons::GPP_MAYBE,
                 "关闭防火墙",
                 Some("当前已开启"),
                 TileTrailing::Switch(false),
             ),
             grouped_tile(
-                icons::HUB_OUTLINED,
+                icons::HUB,
                 "禁用 P2P",
                 Some("仅通过中继通信，更改后需重启房间生效"),
                 TileTrailing::Switch(false),
@@ -174,7 +174,7 @@ fn body(view: &SettingsView) -> Div {
                 TileTrailing::Switch(true),
             ),
             grouped_tile(
-                icons::LAN_OUTLINED,
+                icons::LAN,
                 "虚拟IPv4地址",
                 Some("未设置，点击填写"),
                 TileTrailing::Chevron,

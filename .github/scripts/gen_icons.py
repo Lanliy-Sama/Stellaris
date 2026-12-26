@@ -56,7 +56,7 @@ ICONS = [
     ("MORE_VERT", "more_vert", FILLED),
     # Favorites page（4.0.0 母版没有 bookmark_add，空态用描边书签兑底）。
     ("SEARCH_OFF", "search_off", ROUND),
-    # Settings page（window / celebration 无变体目录，用同形状老图标兑底）。
+    # Settings page（window/celebration/gpp_maybe/hub/lan 无变体目录，用 filled/同形状兑底）。
     ("PALETTE_OUTLINED", "palette", OUTLINED),
     ("WEB_ASSET_OUTLINED", "web_asset", OUTLINED),
     ("LOGIN_ROUNDED", "login", ROUND),
@@ -65,15 +65,15 @@ ICONS = [
     ("CELEBRATION", "celebration", FILLED),
     ("LINK_OFF_ROUNDED", "link_off", ROUND),
     ("CHEVRON_RIGHT_ROUNDED", "chevron_right", ROUND),
-    ("GPP_MAYBE_OUTLINED", "gpp_maybe", OUTLINED),
-    ("HUB_OUTLINED", "hub", OUTLINED),
+    ("GPP_MAYBE", "gpp_maybe", FILLED),
+    ("HUB", "hub", FILLED),
     ("SPEED_OUTLINED", "speed", OUTLINED),
     ("SETTINGS_ETHERNET_OUTLINED", "settings_ethernet", OUTLINED),
     ("INFO_OUTLINE_ROUNDED", "info_outline", ROUND),
     ("POWER_SETTINGS_NEW_OUTLINED", "power_settings_new", OUTLINED),
     ("ADMIN_PANEL_SETTINGS_OUTLINED", "admin_panel_settings", OUTLINED),
     ("PUBLIC_OUTLINED", "public", OUTLINED),
-    ("LAN_OUTLINED", "lan", OUTLINED),
+    ("LAN", "lan", FILLED),
 ]
 
 
