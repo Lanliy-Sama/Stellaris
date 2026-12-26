@@ -354,7 +354,7 @@ fn empty_state(view: &FavoritesView) -> Div {
         .justify_center()
         .p(px(SPACE_32))
         .child(icons::icon(
-            icons::BOOKMARK_ADD,
+            icons::BOOKMARK_BORDER,
             72.0,
             palette.text_tertiary.hsla(),
         ))
