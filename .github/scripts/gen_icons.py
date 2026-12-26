@@ -54,8 +54,17 @@ ICONS = [
     ("ADD", "add", FILLED),
     ("ARROW_BACK", "arrow_back", FILLED),
     ("MORE_VERT", "more_vert", FILLED),
-    # Favorites page（4.0.0 母版没有 bookmark_add，空态用描边书签兜底）。
+    # Favorites page（4.0.0 母版没有 bookmark_add，空态用描边书签兑底）。
     ("SEARCH_OFF", "search_off", ROUND),
+    # Settings page.
+    ("PALETTE_OUTLINED", "palette", OUTLINED),
+    ("WINDOW_OUTLINED", "window", OUTLINED),
+    ("LOGIN_ROUNDED", "login", ROUND),
+    ("SYSTEM_UPDATE_OUTLINED", "system_update", OUTLINED),
+    ("SCIENCE_OUTLINED", "science", OUTLINED),
+    ("CELEBRATION_OUTLINED", "celebration", OUTLINED),
+    ("LINK_OFF_ROUNDED", "link_off", ROUND),
+    ("CHEVRON_RIGHT_ROUNDED", "chevron_right", ROUND),
 ]
 
 

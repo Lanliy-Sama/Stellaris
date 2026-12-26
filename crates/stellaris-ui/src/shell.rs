@@ -15,6 +15,7 @@ use crate::motion;
 use crate::nav::{self, LeftNav, Liquid, NAV_LABELS};
 use crate::palette;
 use crate::servers;
+use crate::settings;
 use crate::theme;
 use crate::tokens::*;
 use crate::widgets::{self, h_gap, label};
@@ -234,6 +235,15 @@ impl Shell {
                     on_open_dashboard,
                 })
             }
+            3 => settings::settings_page(settings::SettingsView {
+                username: self.username.clone(),
+                theme_label: theme::id().label().to_owned(),
+                on_edit_profile: Arc::new(cx.listener(
+                    |_this: &mut Shell, _event: &ClickEvent, _window: &mut Window, _cx: &mut Context<Shell>| {
+                        // 编辑资料对话框在后续里程碑接入。
+                    },
+                )),
+            }),
             _ => widgets::placeholder_page(NAV_LABELS[index]),
         };
         let epoch = self.switch_epoch;
@@ -363,8 +373,8 @@ mod tests {
         assert_eq!(tab_index_from_env_name("servers"), Some(1));
         assert_eq!(tab_index_from_env_name("服务器"), Some(1));
         assert_eq!(tab_index_from_env_name("favorites"), Some(2));
-        assert_eq!(tab_index_from_env_name("home"), Some(0));
         assert_eq!(tab_index_from_env_name("settings"), Some(3));
+        assert_eq!(tab_index_from_env_name("home"), Some(0));
         assert_eq!(tab_index_from_env_name("bogus"), None);
     }
 

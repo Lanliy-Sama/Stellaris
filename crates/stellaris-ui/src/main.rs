@@ -25,6 +25,7 @@ mod palette;
 mod platform;
 mod scene_dump;
 mod servers;
+mod settings;
 mod shell;
 mod theme;
 mod tokens;
