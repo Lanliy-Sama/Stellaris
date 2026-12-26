@@ -116,7 +116,7 @@ fn body(view: &SettingsView) -> Div {
                 TileTrailing::Switch(false),
             ),
             grouped_tile(
-                icons::CELEBRATION_OUTLINED,
+                icons::CELEBRATION,
                 "节日彩蛋",
                 Some("节日当天在首页展示祝福与氛围粒子"),
                 TileTrailing::Switch(false),
