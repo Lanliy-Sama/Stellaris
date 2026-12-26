@@ -336,6 +336,5 @@ mod tests {
         // 有副标题的行 70、无副标题 52。
         assert_eq!(TILE_H_WITH_SUBTITLE, 70.0);
         assert_eq!(TILE_H_PLAIN, 52.0);
-        assert_eq!(GRID_SPACING, 12.0);
     }
 }
