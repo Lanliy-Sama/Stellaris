@@ -8,6 +8,7 @@
 //! 重复累计两类问题（详见 run 40–46 的场景导出对账）。
 
 use crate::dashboard::{self, ClickHandler};
+use crate::favorites;
 use crate::fonts;
 use crate::icons;
 use crate::motion;
@@ -40,7 +41,7 @@ fn tab_index_from_env_name(tab: &str) -> Option<usize> {
     match tab {
         "home" | "dashboard" | "联机" => Some(0),
         "servers" | "服务器" => Some(1),
-        "favorites" | "收藏" => Some(2),
+        "favorites" | "bookmarks" | "收藏" => Some(2),
         "settings" | "设置" => Some(3),
         _ => None,
     }
@@ -59,6 +60,8 @@ pub struct Shell {
     pub direction: f32,
     /// 离线截图用示例数据（`STELLARIS_SAMPLE_SERVERS=1`）。
     pub sample_servers: bool,
+    /// 离线截图用示例数据（`STELLARIS_SAMPLE_BOOKMARKS=1`）。
+    pub sample_bookmarks: bool,
 }
 
 impl Shell {
@@ -73,6 +76,7 @@ impl Shell {
             .map(|index| index.min(NAV_LABELS.len() - 1))
             .unwrap_or(0);
         let sample_servers = std::env::var("STELLARIS_SAMPLE_SERVERS").as_deref() == Ok("1");
+        let sample_bookmarks = std::env::var("STELLARIS_SAMPLE_BOOKMARKS").as_deref() == Ok("1");
         Shell {
             selected,
             previous: None,
@@ -81,6 +85,7 @@ impl Shell {
             switch_epoch: 0,
             direction: 1.0,
             sample_servers,
+            sample_bookmarks,
         }
     }
 
@@ -206,6 +211,27 @@ impl Shell {
                     on_add,
                     on_refresh,
                     on_import_export,
+                })
+            }
+            2 => {
+                let on_join: ClickHandler = Arc::new(cx.listener(
+                    |_this: &mut Shell, _event: &ClickEvent, _window: &mut Window, _cx: &mut Context<Shell>| {
+                        // 加入收藏房间在后续里程碑接入。
+                    },
+                ));
+                let on_open_dashboard: ClickHandler = Arc::new(cx.listener(
+                    |_this: &mut Shell, _event: &ClickEvent, _window: &mut Window, _cx: &mut Context<Shell>| {
+                        // 空态「去联机页」在后续里程碑接入。
+                    },
+                ));
+                favorites::favorites_page(favorites::FavoritesView {
+                    rows: if self.sample_bookmarks {
+                        favorites::sample_rows()
+                    } else {
+                        Vec::new()
+                    },
+                    on_join,
+                    on_open_dashboard,
                 })
             }
             _ => widgets::placeholder_page(NAV_LABELS[index]),
@@ -336,6 +362,7 @@ mod tests {
     fn tab_env_names_resolve_to_indices() {
         assert_eq!(tab_index_from_env_name("servers"), Some(1));
         assert_eq!(tab_index_from_env_name("服务器"), Some(1));
+        assert_eq!(tab_index_from_env_name("favorites"), Some(2));
         assert_eq!(tab_index_from_env_name("home"), Some(0));
         assert_eq!(tab_index_from_env_name("settings"), Some(3));
         assert_eq!(tab_index_from_env_name("bogus"), None);

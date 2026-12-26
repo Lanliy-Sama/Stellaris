@@ -54,6 +54,9 @@ ICONS = [
     ("ADD", "add", FILLED),
     ("ARROW_BACK", "arrow_back", FILLED),
     ("MORE_VERT", "more_vert", FILLED),
+    # Favorites page.
+    ("BOOKMARK_ADD_OUTLINED", "bookmark_add", OUTLINED),
+    ("SEARCH_OFF", "search_off", ROUNDED),
 ]
 
 

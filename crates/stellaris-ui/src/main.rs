@@ -6,13 +6,15 @@
 //! 相关环境变量（仅截图 / 调试用）：
 //! - `STELLARIS_CAPTURE_PLATFORM`：覆盖平台判定（复现另一平台的布局）；
 //! - `STELLARIS_CAPTURE_OS`：固定首页版本行的系统文案；
-//! - `STELLARIS_TAB`：初始页签（序号或导航标签，截图复现用）；
+//! - `STELLARIS_TAB`：初始页签（序号、代号或导航标签，截图复现用）；
 //! - `STELLARIS_SAMPLE_SERVERS`：置 1 时服务器页填充离线示例数据；
+//! - `STELLARIS_SAMPLE_BOOKMARKS`：置 1 时收藏页填充离线示例数据；
 //! - `STELLARIS_THEME`：主题索引或标签；
 //! - `STELLARIS_OFFLINE`：不发起任何远程请求。
 
 mod assets;
 mod dashboard;
+mod favorites;
 mod fonts;
 mod icons;
 mod icons_data;
