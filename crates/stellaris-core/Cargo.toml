@@ -1,0 +1,12 @@
+[package]
+name = "stellaris-core"
+version.workspace = true
+edition.workspace = true
+description = "Stellaris Game core domain: models, state, settings, festival calendar"
+
+[dependencies]
+# 农历与节气换算（纯 Rust；与上游 Dart `lunar` 同源的算法口径）。
+lunar-lite = "2.3.1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }

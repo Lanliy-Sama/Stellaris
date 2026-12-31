@@ -1,0 +1,216 @@
+name: 🧪 Stellaris GPUI（编译 + 单元测试 + 应用内 GPU 读回截图 + 像素断言）
+
+# 唯一验证途径：在 GitHub Actions 里编译纯 Rust GPUI workspace，跑单元测试，
+# 用 HeadlessAppContext + WgpuHeadlessRenderer 把真实 Scene 读回为 PNG，
+# 按 Flutter 设计令牌做像素/场景断言，并上传可执行文件与截图产物。
+# 本机不部署任何 Rust 工具链或构建环境。
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: stellaris-gpui-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LIBGL_ALWAYS_SOFTWARE: "1"
+  GALLIUM_DRIVER: llvmpipe
+  MESA_GL_VERSION_OVERRIDE: "4.5"
+
+jobs:
+  build:
+    name: stellaris-gpui-linux
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+
+    steps:
+      - name: 🛠️ 检出代码
+        uses: actions/checkout@v4
+
+      - name: 🦀 安装 nightly + Cranelift 后端
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rustc-codegen-cranelift-preview
+
+      - name: 🧰 缓存 Rust 构建
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: Cargo.toml -> target
+          key: stellaris-gpui-v2
+          cache-on-failure: true
+
+      - name: 📦 安装 Linux 系统依赖（GPUI / Xvfb / 字体 / 像素统计）
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config libfontconfig-dev \
+            libwayland-dev libxkbcommon-dev libxcb1-dev \
+            libxkbcommon-x11-dev libvulkan1 \
+            libssl-dev libdbus-1-dev patchelf file unzip \
+            mesa-vulkan-drivers libgl1-mesa-dri libegl1 libgles2 \
+            xvfb x11-utils imagemagick \
+            fonts-noto-core fonts-noto-cjk
+          fc-list | grep -i -E "Noto Sans (CJK )?SC|Noto Sans:" | head -n 5 || true
+
+      - name: 🔨 编译 GPUI workspace
+        run: cargo build --release
+
+      - name: ✅ 运行 workspace 单元测试（设计令牌 / 弹簧物理 / 农历节日 / 领域模型）
+        run: cargo test --workspace
+
+      - name: 🖥️ 应用内 GPU 读回截图 + 像素 / 场景断言
+        run: |
+          set -eo pipefail
+          unset WAYLAND_DISPLAY || true
+          export DISPLAY=:99
+          Xvfb :99 -screen 0 940x560x24 +extension GLX +render -noreset \
+            > "$RUNNER_TEMP/xvfb.log" 2>&1 &
+          XVFB_PID=$!
+          sleep 2
+          BIN="$GITHUB_WORKSPACE/target/release/stellaris"
+
+          FAIL=0
+          expect() {
+            local name="$1" png="$2" x="$3" y="$4" er="$5" eg="$6" eb="$7"
+            local got gr gg gb d
+            got=$(convert "$png" -format "%[pixel:p{$x,$y}]" info:)
+            gr=$(echo "$got" | sed -E 's/^srgba?\(([0-9]+),([0-9]+),([0-9]+).*/\1/')
+            gg=$(echo "$got" | sed -E 's/^srgba?\(([0-9]+),([0-9]+),([0-9]+).*/\2/')
+            gb=$(echo "$got" | sed -E 's/^srgba?\(([0-9]+),([0-9]+),([0-9]+).*/\3/')
+            if ! [[ "$gr" =~ ^[0-9]+$ && "$gg" =~ ^[0-9]+$ && "$gb" =~ ^[0-9]+$ ]]; then
+              echo "FAIL $name @($x,$y) = unparsable '$got'"
+              FAIL=1
+              return
+            fi
+            d=$(( (gr - er) * (gr - er) + (gg - eg) * (gg - eg) + (gb - eb) * (gb - eb) ))
+            if [ "$d" -le 220 ]; then
+              echo "ok   $name @($x,$y) = $got"
+            else
+              echo "FAIL $name @($x,$y) = $got  want srgb($er,$eg,$eb)"
+              FAIL=1
+            fi
+          }
+
+          capture_scene() {
+            local tab="$1" out="$2" log="$3"
+            rm -f "$out"
+            export GPUI_CAPTURE_PATH="$out"
+            export STELLARIS_TAB="$tab"
+            export STELLARIS_SAMPLE=1
+            "$BIN" --capture > "$log" 2>&1
+            echo "----- $tab scene log -----"
+            cat "$log"
+            if [ ! -s "$out" ]; then
+              echo "::error::$tab 未写出 GPU 读回截图"
+              exit 1
+            fi
+            identify "$out"
+            convert "$out" -format "colors=%k mean=%[fx:mean]\n" info: | tee "$GITHUB_WORKSPACE/${tab}-pixel-stats.txt"
+            local colors
+            colors=$(convert "$out" -format "%k" info:)
+            if [ "$colors" -le 1 ]; then
+              echo "::error::$tab 读回截图为单色"
+              exit 1
+            fi
+          }
+
+          # 场景 1：联机首页（默认奶油主题 #E6DED6）
+          capture_scene dashboard "$GITHUB_WORKSPACE/gpui-home.png" "$RUNNER_TEMP/gpui-home.log"
+          expect "dashboard background (title bar)" "$GITHUB_WORKSPACE/gpui-home.png" 300 2 230 222 214
+          expect "dashboard background (nav gap)" "$GITHUB_WORKSPACE/gpui-home.png" 4 90 230 222 214
+          expect "dashboard background (top padding)" "$GITHUB_WORKSPACE/gpui-home.png" 300 48 230 222 214
+          if grep -qE 'Q x=0\.0 y=0\.0 w=940\.0 h=560\.0' "$RUNNER_TEMP/gpui-home.log"; then
+            echo "ok   scene: full-window background quad 940x560"
+          else
+            echo "FAIL scene: full-window background quad 940x560"
+            FAIL=1
+          fi
+          if grep -qE 'Q x=12\.0 y=[0-9]+\.[0-9] w=68\.0 h=276\.0' "$RUNNER_TEMP/gpui-home.log"; then
+            echo "ok   scene: glass side capsule 68x276 @ x=12"
+          else
+            echo "FAIL scene: glass side capsule 68x276 @ x=12"
+            FAIL=1
+          fi
+          if grep -qE 'Q x=20\.0 y=[0-9]+\.[0-9] w=52\.0 h=54\.0' "$RUNNER_TEMP/gpui-home.log"; then
+            echo "ok   scene: liquid indicator 52x54 @ x=20"
+          else
+            echo "FAIL scene: liquid indicator 52x54 @ x=20"
+            FAIL=1
+          fi
+
+          # 场景 2：服务器页（样例服务器）
+          capture_scene servers "$GITHUB_WORKSPACE/gpui-servers.png" "$RUNNER_TEMP/gpui-servers.log"
+          expect "servers background" "$GITHUB_WORKSPACE/gpui-servers.png" 300 2 230 222 214
+          expect "servers card body" "$GITHUB_WORKSPACE/gpui-servers.png" 700 160 255 255 255
+          if grep -qE 'Q x=100\.0 y=[0-9]+\.[0-9] w=8[0-9]+\.[0-9] h=[0-9]+\.[0-9]' "$RUNNER_TEMP/gpui-servers.log"; then
+            echo "ok   scene: server card body"
+          else
+            echo "FAIL scene: server card body"
+            FAIL=1
+          fi
+          if grep -qE 'bw=2,2,2,2 r=16\.0,16\.0,16\.0,16\.0' "$RUNNER_TEMP/gpui-servers.log"; then
+            echo "ok   scene: M3 switch OFF track 52x32 r16 border2"
+          else
+            echo "FAIL scene: M3 switch OFF track 52x32 r16 border2"
+            FAIL=1
+          fi
+
+          # 场景 3：收藏页（样例收藏网格）
+          capture_scene bookmarks "$GITHUB_WORKSPACE/gpui-bookmarks.png" "$RUNNER_TEMP/gpui-bookmarks.log"
+          expect "bookmarks background" "$GITHUB_WORKSPACE/gpui-bookmarks.png" 300 2 230 222 214
+          if grep -qE 'Q x=100\.0 y=[0-9]+\.[0-9] w=[0-9]+\.[0-9] h=[0-9]+\.[0-9]' "$RUNNER_TEMP/gpui-bookmarks.log"; then
+            echo "ok   scene: bookmark grid card"
+          else
+            echo "FAIL scene: bookmark grid card"
+            FAIL=1
+          fi
+
+          # 场景 4：赛博 2077 主题（切主题能力验证）
+          export STELLARIS_THEME=cyber2077
+          capture_scene dashboard "$GITHUB_WORKSPACE/gpui-cyber.png" "$RUNNER_TEMP/gpui-cyber.log"
+          expect "cyber background" "$GITHUB_WORKSPACE/gpui-cyber.png" 300 2 11 14 20
+          unset STELLARIS_THEME
+
+          if [ "$FAIL" -ne 0 ]; then
+            echo "::error::像素/场景校准未通过"
+            exit 1
+          fi
+          echo "ALL_ASSERTIONS_PASSED"
+
+      - name: 📦 整理可执行文件
+        if: success()
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$GITHUB_WORKSPACE/target/release/stellaris" "$GITHUB_WORKSPACE/dist/stellaris-linux-x86_64"
+          echo "binary size: $(stat -c %s "$GITHUB_WORKSPACE/dist/stellaris-linux-x86_64") bytes"
+
+      - name: 📤 上传可执行文件
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stellaris-linux-x86_64
+          path: dist/stellaris-linux-x86_64
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: 📤 上传截图与日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-captures
+          path: |
+            gpui-home.png
+            gpui-servers.png
+            gpui-bookmarks.png
+            gpui-cyber.png
+            *-pixel-stats.txt
+            ${{ runner.temp }}/gpui-home.log
+            ${{ runner.temp }}/gpui-servers.log
+            ${{ runner.temp }}/gpui-bookmarks.log
+            ${{ runner.temp }}/gpui-cyber.log
+            ${{ runner.temp }}/xvfb.log
+          if-no-files-found: warn
+          retention-days: 14

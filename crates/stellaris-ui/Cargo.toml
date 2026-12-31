@@ -1,0 +1,20 @@
+[package]
+name = "stellaris-ui"
+version.workspace = true
+edition.workspace = true
+description = "Stellaris Game desktop UI (pure Rust, GPUI)"
+
+[[bin]]
+name = "stellaris"
+path = "src/main.rs"
+
+[dependencies]
+# bench-support 打开 Window::rendered_scene()（场景导出）；test-support 打开
+# HeadlessAppContext / WgpuHeadlessRenderer，供 CI 离屏读回截图做像素断言。
+gpui = { version = "0.3.0", features = ["bench-support", "test-support"] }
+gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11", "test-support", "bench-support"] }
+gpui_renderer_wgpu = { version = "0.3.0", features = ["bench-support", "test-support"] }
+anyhow = "1"
+# 与 gpui 0.3.0 同一条 image 0.25.x：解码内嵌的 PNG / JPEG 并构造 RenderImage。
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+stellaris-core = { path = "../stellaris-core" }
